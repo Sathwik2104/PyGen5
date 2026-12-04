@@ -40,17 +40,21 @@ Imagine walking into a boutique on a crowded weekend. Instead of digging through
 
 ## 🌟 Key Features
 
-### 1. Smart Search & Persistent "Bag It" Trial Cart
-- **Dynamic Search & Filtering:** Real-time search across product titles, descriptions, categories, and tags.
-- **Cart State Preservation:** Seamlessly preserves selected items, quantities, and chosen sizes in the trial cart even while browsing and applying search filters.
-- **Trial Reservations:** Converts trial bag items into an active boutique reservation with deadline tracking.
+### 1. Smart Search, Cloud "Bag It" Cart & Hybrid Trial Requests
+- **Dynamic Search & Filtering:** Real-time debounced search across product titles and categories, with low-stock urgency badges (`< 5 left in stock`).
+- **Cross-Device Cloud Cart Persistence (`/api/cart/`):** Items added to **Bag It** are saved to your account in the cloud (`CustomerCartItem`), so you can build a bag on your laptop at home and view it seamlessly on your smartphone when arriving at the store.
+- **Customer Hybrid Requests Tab ("My Trial Requests"):**
+  - Filter requests cleanly across **All**, **Active Trials**, **Completed**, and **Cancelled**.
+  - Track live fitting room readiness (`Accepted`, `✨ Ready to Try On!`) with reservation hold countdowns and store hours.
+  - View detailed purchase receipts on completed orders showing exact item-by-item outcomes (`✓ Purchased`, `⟲ Not Purchased (Returned to Store)`, or partial splits like `✓ Bought 3 of 5 • ⟲ Returned 2`) alongside `Original Bag Value` vs `Final Paid in Store`.
 
 ### 2. Smart Shopping & Store FAQ Assistant (Groq Cloud AI)
 - **Customer-Only Access:** Exclusively available to logged-in customers; cleanly hidden for guests and store staff.
 - **Hybrid AI Architecture:**
   - **Tier 1 (Instant Zero-Cost):** Resolves frequent store policies (reservation time limits, fitting room rules, payment methods, returns) locally in `<10ms`.
-  - **Tier 2 (Groq Cloud AI):** Powered by Groq Cloud's ultra-fast `openai/gpt-oss-120b` engine (~200ms latency, 1,000 requests/day free tier) for conversational styling advice, occasion suggestions, and outfit recommendations.
+  - **Tier 2 (Groq Cloud AI):** Powered by Groq Cloud's ultra-fast `openai/gpt-oss-120b` engine (~200ms latency) for conversational styling advice, occasion suggestions, and outfit recommendations with direct `+ Bag It` cards.
   - **Tier 3 (Local Catalog Fallback):** Gracefully falls back to real-time database catalog extraction if network or AI rate limits are encountered.
+- **Occasion-Aware Navigation:** Asking for occasion queries (e.g., *"party wear"*, *"wedding"*, *"formal"*) recommends matching items and links cleanly to the corresponding collection (`Men` or `Women`) without locking the Products search bar to empty literal title matches.
 
 ### 3. Role-Based Security & Dual-Track Authentication
 - **Customer Sign-In:**
@@ -60,10 +64,14 @@ Imagine walking into a boutique on a crowded weekend. Instead of digging through
   - High-privilege administrative portal strictly isolated from consumer social logins.
   - Requires email + password + time-limited 6-digit OTP sent directly to the store's verified business inbox on every login attempt.
 
-### 4. Boutique Operations & Fitting Room Management
-- **Configurable Reservation Window:** Store owners can dynamically adjust trial hold duration (hours/minutes) based on boutique footfall.
-- **Decision Tracking:** Mark trialed items as **Purchased** or **Restocked** upon fitting room completion.
-- **Automated Email Notifications:** Sends welcome emails, reservation confirmations, ready-for-trial alerts, and deadline reminders.
+### 4. Boutique Operations, Partial-Quantity Checkout & Revenue Analytics
+- **Configurable Reservation Window:** Store owners can dynamically adjust global and per-order trial hold durations (hours/minutes) based on boutique footfall, with automatic expiration & restocking when timers lapse.
+- **Per-Item & Partial-Quantity Checkout:** Mark single items as **Purchased** or **Restocked**, or use the **`Bought [- N +] / Qty`** stepper for multi-quantity items (e.g., ordered 5, bought 3). Unpurchased units are atomically restocked back to live size inventory (`restocked_quantity`), and the final customer bill is recalculated automatically.
+- **Live Revenue & Inventory Dashboard:** Tracks Realized Revenue, Active Queue Value, Completed Visits, and exact unit-level Sold vs. Restocked counts across custom date filters.
+- **Automated Email Notifications:** Sends welcome emails, reservation confirmations, ready-for-trial alerts, deadline update notices, and expiration alerts.
+
+### 5. Account-Scoped Browsing History & Dynamic Carousel
+- **Isolated Account History:** Recently viewed carousel items are partitioned per customer account (`trywise_recent_views_user_<id>`), preventing history leakage when switching accounts on a shared device.
 
 ---
 

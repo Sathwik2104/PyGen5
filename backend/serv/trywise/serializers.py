@@ -2,7 +2,7 @@ import socket
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
-from .models import Product, Order, OrderItem, UserRole, StoreConfiguration, TrialDurationUnit, CustomerCartItem
+from .models import Product, Order, OrderItem, OrderStatus, UserRole, StoreConfiguration, TrialDurationUnit, CustomerCartItem
 
 User = get_user_model()
 
@@ -160,6 +160,8 @@ class OrderItemSerializer(serializers.ModelSerializer):
     product_name = serializers.SerializerMethodField()
     product_category = serializers.SerializerMethodField()
     product_image = serializers.SerializerMethodField()
+    purchased_quantity = serializers.SerializerMethodField()
+    restocked_quantity = serializers.SerializerMethodField()
 
     class Meta:
         model = OrderItem
@@ -171,10 +173,22 @@ class OrderItemSerializer(serializers.ModelSerializer):
             'product_image',
             'size',
             'quantity',
+            'purchased_quantity',
+            'restocked_quantity',
             'price',
             'status',
             'is_restocked',
         )
+
+    def get_purchased_quantity(self, obj):
+        if obj.purchased_quantity is not None:
+            return obj.effective_purchased_quantity
+        if obj.order and obj.order.status in (OrderStatus.COMPLETED, OrderStatus.CANCELLED):
+            return obj.effective_purchased_quantity
+        return None
+
+    def get_restocked_quantity(self, obj):
+        return obj.effective_restocked_quantity
 
     def get_product_name(self, obj):
         if obj.product:
@@ -258,7 +272,8 @@ class CreateOrderSerializer(serializers.Serializer):
 
 class ItemActionInputSerializer(serializers.Serializer):
     item_id = serializers.IntegerField()
-    action = serializers.ChoiceField(choices=['purchased', 'restocked'])
+    action = serializers.ChoiceField(choices=['purchased', 'restocked', 'partial'])
+    purchased_quantity = serializers.IntegerField(min_value=0, required=False, allow_null=True)
 
 
 class UpdateOrderInputSerializer(serializers.Serializer):

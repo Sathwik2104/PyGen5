@@ -2992,6 +2992,73 @@ footer p {
     color: #15803d;
 }
 
+.order-item-decision-pill.partial {
+    background: #ede9fe;
+    color: #5b21b6;
+}
+
+.qty-checkout-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.qty-checkout-stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: #f1f5f9;
+    padding: 3px 6px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+}
+
+.qty-checkout-step-btn {
+    width: 24px;
+    height: 24px;
+    border: none;
+    border-radius: 6px;
+    background: var(--white);
+    color: var(--ink);
+    font-weight: 800;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+}
+
+.qty-checkout-step-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.qty-checkout-count {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ink);
+    min-width: 68px;
+    text-align: center;
+}
+
+.qty-checkout-restock-tag {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 12px;
+}
+
+.qty-checkout-restock-tag.has-restock {
+    background: #fef3c7;
+    color: #b45309;
+}
+
+.qty-checkout-restock-tag.no-restock {
+    background: #dcfce7;
+    color: #15803d;
+}
+
 .order-item-decision-toggle {
     display: flex;
     gap: 4px;

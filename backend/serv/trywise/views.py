@@ -921,18 +921,26 @@ def expire_overdue_orders():
                 if ord_obj.status != OrderStatus.READY:
                     continue
 
-                for item in ord_obj.items.select_for_update().filter(is_restocked=False):
-                    if item.product:
+                for item in ord_obj.items.select_for_update():
+                    already_restocked = (
+                        item.restocked_quantity
+                        if (item.restocked_quantity > 0 or item.purchased_quantity is not None)
+                        else (item.quantity if item.is_restocked else 0)
+                    )
+                    restock_delta = max(0, item.quantity - already_restocked)
+                    if restock_delta > 0 and item.product:
                         prod = Product.objects.select_for_update().get(id=item.product.id)
                         size_col = size_map.get(item.size.upper())
                         if size_col:
                             current_qty = getattr(prod, size_col, 0)
-                            setattr(prod, size_col, current_qty + item.quantity)
+                            setattr(prod, size_col, current_qty + restock_delta)
                             prod.save(update_fields=[size_col, 'updated_at'])
 
+                    item.purchased_quantity = 0
+                    item.restocked_quantity = item.quantity
                     item.is_restocked = True
                     item.status = OrderItemStatus.RESTOCKED
-                    item.save(update_fields=['is_restocked', 'status'])
+                    item.save(update_fields=['purchased_quantity', 'restocked_quantity', 'is_restocked', 'status'])
 
                 ord_obj.status = OrderStatus.CANCELLED
                 ord_obj.final_price = 0.00
@@ -1122,70 +1130,88 @@ class OrderDetailView(APIView):
 
         try:
             with transaction.atomic():
-                # Process item actions (e.g. customer bought item 1, restocked item 2)
+                # Process item actions (e.g. bought all, partial quantity bought, or full restock)
                 if item_actions:
                     for act in item_actions:
                         item_id = act['item_id']
                         action = act['action']
+                        raw_purchased_qty = act.get('purchased_quantity')
 
                         try:
                             item = order.items.select_for_update().get(id=item_id)
                         except OrderItem.DoesNotExist:
                             continue
 
-                        if action == 'restocked':
-                            if not item.is_restocked and item.product:
-                                prod = Product.objects.select_for_update().get(id=item.product.id)
-                                size_col = size_map.get(item.size.upper())
-                                if size_col:
-                                    current_qty = getattr(prod, size_col, 0)
-                                    setattr(prod, size_col, current_qty + item.quantity)
-                                    prod.save(update_fields=[size_col, 'updated_at'])
+                        if raw_purchased_qty is not None:
+                            target_purchased = max(0, min(item.quantity, int(raw_purchased_qty)))
+                        elif action == 'restocked':
+                            target_purchased = 0
+                        else:
+                            target_purchased = item.quantity
 
-                            item.is_restocked = True
-                            item.status = OrderItemStatus.RESTOCKED
-                            item.save(update_fields=['is_restocked', 'status'])
+                        target_restocked = item.quantity - target_purchased
+                        already_restocked = (
+                            item.restocked_quantity
+                            if (item.restocked_quantity > 0 or item.purchased_quantity is not None)
+                            else (item.quantity if item.is_restocked else 0)
+                        )
+                        restock_delta = target_restocked - already_restocked
 
-                        elif action == 'purchased':
-                            # If previously restocked, deduct inventory back
-                            if item.is_restocked and item.product:
-                                prod = Product.objects.select_for_update().get(id=item.product.id)
-                                size_col = size_map.get(item.size.upper())
-                                if size_col:
-                                    current_qty = getattr(prod, size_col, 0)
-                                    setattr(prod, size_col, max(0, current_qty - item.quantity))
-                                    prod.save(update_fields=[size_col, 'updated_at'])
-
-                            item.is_restocked = False
-                            item.status = OrderItemStatus.PURCHASED
-                            item.save(update_fields=['is_restocked', 'status'])
-
-                # If status changed to CANCELLED: restock all items that have not yet been restocked
-                if new_status == OrderStatus.CANCELLED:
-                    for item in order.items.select_for_update().filter(is_restocked=False):
-                        if item.product:
+                        if restock_delta != 0 and item.product:
                             prod = Product.objects.select_for_update().get(id=item.product.id)
                             size_col = size_map.get(item.size.upper())
                             if size_col:
                                 current_qty = getattr(prod, size_col, 0)
-                                setattr(prod, size_col, current_qty + item.quantity)
+                                setattr(prod, size_col, max(0, current_qty + restock_delta))
                                 prod.save(update_fields=[size_col, 'updated_at'])
 
+                        item.purchased_quantity = target_purchased
+                        item.restocked_quantity = target_restocked
+                        item.is_restocked = target_restocked > 0
+                        if target_purchased == 0:
+                            item.status = OrderItemStatus.RESTOCKED
+                        elif target_purchased < item.quantity:
+                            item.status = OrderItemStatus.PARTIALLY_PURCHASED
+                        else:
+                            item.status = OrderItemStatus.PURCHASED
+                        item.save(update_fields=['purchased_quantity', 'restocked_quantity', 'is_restocked', 'status'])
+
+                # If status changed to CANCELLED: restock all remaining un-restocked units
+                if new_status == OrderStatus.CANCELLED:
+                    for item in order.items.select_for_update():
+                        already_restocked = (
+                            item.restocked_quantity
+                            if (item.restocked_quantity > 0 or item.purchased_quantity is not None)
+                            else (item.quantity if item.is_restocked else 0)
+                        )
+                        restock_delta = max(0, item.quantity - already_restocked)
+                        if restock_delta > 0 and item.product:
+                            prod = Product.objects.select_for_update().get(id=item.product.id)
+                            size_col = size_map.get(item.size.upper())
+                            if size_col:
+                                current_qty = getattr(prod, size_col, 0)
+                                setattr(prod, size_col, current_qty + restock_delta)
+                                prod.save(update_fields=[size_col, 'updated_at'])
+
+                        item.purchased_quantity = 0
+                        item.restocked_quantity = item.quantity
                         item.is_restocked = True
                         item.status = OrderItemStatus.RESTOCKED
-                        item.save(update_fields=['is_restocked', 'status'])
+                        item.save(update_fields=['purchased_quantity', 'restocked_quantity', 'is_restocked', 'status'])
 
                     order.final_price = 0.00
 
-                # If status is COMPLETED: compute final_price from purchased items
+                # If status is COMPLETED: compute final_price from effective purchased quantities
                 elif new_status == OrderStatus.COMPLETED:
-                    purchased_items = order.items.filter(status=OrderItemStatus.PURCHASED)
-                    if purchased_items.exists():
-                        order.final_price = sum(it.price * it.quantity for it in purchased_items)
-                    else:
-                        # Fallback: if no explicit per-item actions were provided, all non-restocked items count as bought
-                        unrestocked_items = order.items.filter(is_restocked=False)
-                        order.final_price = sum(it.price * it.quantity for it in unrestocked_items)
+                    total_final = 0
+                    for it in order.items.all():
+                        if it.purchased_quantity is None and not it.is_restocked and it.status == OrderItemStatus.RESERVED:
+                            it.purchased_quantity = it.quantity
+                            it.restocked_quantity = 0
+                            it.status = OrderItemStatus.PURCHASED
+                            it.save(update_fields=['purchased_quantity', 'restocked_quantity', 'status'])
+                        total_final += it.price * it.effective_purchased_quantity
+                    order.final_price = total_final
 
                 # If transitioning to Ready for Pickup: set configurable trial reservation window
                 update_fields = ['status', 'final_price', 'updated_at']
@@ -1400,7 +1426,9 @@ class StoreRevenueView(APIView):
 
         completed_orders = Order.objects.filter(status=OrderStatus.COMPLETED)
         restocked_items = OrderItem.objects.filter(
-            Q(is_restocked=True) | Q(status=OrderItemStatus.RESTOCKED)
+            Q(is_restocked=True)
+            | Q(status__in=[OrderItemStatus.RESTOCKED, OrderItemStatus.PARTIALLY_PURCHASED])
+            | Q(restocked_quantity__gt=0)
         )
 
         if period == 'this_week':
@@ -1440,16 +1468,10 @@ class StoreRevenueView(APIView):
             else:
                 total_rev += float(ord_obj.total_price)
 
-        # Count purchased items in completed orders
-        purchased_items = OrderItem.objects.filter(
-            order__in=completed_orders
-        ).filter(
-            Q(status=OrderItemStatus.PURCHASED) | 
-            (Q(is_restocked=False) & ~Q(status=OrderItemStatus.RESTOCKED))
-        )
-        items_sold_count = sum(it.quantity for it in purchased_items)
-
-        items_restocked_count = sum(it.quantity for it in restocked_items)
+        # Count purchased and restocked units accurately (including partial-quantity line items)
+        completed_line_items = OrderItem.objects.filter(order__in=completed_orders)
+        items_sold_count = sum(it.effective_purchased_quantity for it in completed_line_items)
+        items_restocked_count = sum(it.effective_restocked_quantity for it in restocked_items)
 
         return Response({
             'period': period,
