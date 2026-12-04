@@ -39,6 +39,7 @@ export default function Cart({ cart, setCart, setPage, goProducts, onOpenLogin }
   const [previewImage, setPreviewImage] = useState(null);
   const [customerOrders, setCustomerOrders] = useState([]);
   const [activeTab, setActiveTab] = useState(cart.length > 0 ? "bag" : "orders");
+  const [orderFilter, setOrderFilter] = useState("all");
 
   useEffect(() => {
     if (user && tokens?.access) {
@@ -353,7 +354,7 @@ export default function Cart({ cart, setCart, setPage, goProducts, onOpenLogin }
         </>
       )}
 
-      {/* TAB 2: MY TRIAL REQUESTS */}
+      {/* TAB 2: MY TRIAL REQUESTS (HYBRID LIVE QUEUE + PURCHASE RECEIPT LEDGER) */}
       {activeTab === "orders" && (
         <section>
           {customerOrders.length === 0 ? (
@@ -375,140 +376,337 @@ export default function Cart({ cart, setCart, setPage, goProducts, onOpenLogin }
                 {cart.length > 0 ? "View Active Bag" : "Browse Products"}
               </button>
             </div>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
-              {customerOrders.map((ord) => {
-                const isReady = ord.status === "Ready for Pickup";
-                const isExpired = ord.status === "Cancelled" && ord.expires_at && new Date(ord.expires_at) <= new Date(ord.updated_at);
+          ) : (() => {
+            const activeCount = customerOrders.filter((o) =>
+              ["Pending", "Accepted", "Ready for Pickup"].includes(o.status)
+            ).length;
+            const completedCount = customerOrders.filter((o) => o.status === "Completed").length;
+            const cancelledCount = customerOrders.filter((o) => o.status === "Cancelled").length;
 
-                return (
-                  <div
-                    key={ord.id}
-                    style={{
-                      background: isReady ? "#f0fdf4" : "var(--white)",
-                      border: isReady ? "1.5px solid #86efac" : "1px solid var(--line)",
-                      borderRadius: "14px",
-                      padding: "20px",
-                      boxShadow: "0 4px 14px rgba(0,0,0,0.03)",
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "10px", marginBottom: "12px" }}>
-                      <div>
-                        <strong style={{ fontSize: "16px" }}>Request #{ord.id}</strong>
-                        <span style={{ fontSize: "13px", color: "var(--muted)", marginLeft: "10px" }}>
-                          {new Date(ord.created_at).toLocaleDateString()}
-                        </span>
-                      </div>
+            const filteredOrders = customerOrders.filter((o) => {
+              if (orderFilter === "active") return ["Pending", "Accepted", "Ready for Pickup"].includes(o.status);
+              if (orderFilter === "completed") return o.status === "Completed";
+              if (orderFilter === "cancelled") return o.status === "Cancelled";
+              return true;
+            });
 
-                      <span
-                        style={{
-                          padding: "4px 12px",
-                          borderRadius: "20px",
-                          fontSize: "12px",
-                          fontWeight: "700",
-                          background:
-                            ord.status === "Ready for Pickup"
-                              ? "#dcfce7"
-                              : ord.status === "Accepted"
-                                ? "#ede9fe"
-                                : ord.status === "Completed"
-                                  ? "#f1f5f9"
-                                  : ord.status === "Cancelled"
-                                    ? "#fee2e2"
-                                    : "#fef3c7",
-                          color:
-                            ord.status === "Ready for Pickup"
-                              ? "#15803d"
-                              : ord.status === "Accepted"
-                                ? "#6d28d9"
-                                : ord.status === "Completed"
-                                  ? "#334155"
-                                  : ord.status === "Cancelled"
-                                    ? "#b91c1c"
-                                    : "#b45309",
-                        }}
-                      >
-                        {ord.status === "Ready for Pickup" ? "✨ Ready to Try On!" : ord.status}
-                      </span>
-                    </div>
+            return (
+              <>
+                {/* HYBRID SUB-FILTER PILLS */}
+                <div
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    gap: "8px",
+                    marginBottom: "20px",
+                  }}
+                >
+                  {[
+                    { key: "all", label: `All (${customerOrders.length})` },
+                    { key: "active", label: `Active Trials (${activeCount})` },
+                    { key: "completed", label: `Completed (${completedCount})` },
+                    { key: "cancelled", label: `Cancelled (${cancelledCount})` },
+                  ].map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setOrderFilter(tab.key)}
+                      style={{
+                        padding: "7px 14px",
+                        borderRadius: "20px",
+                        fontSize: "12.5px",
+                        fontWeight: "600",
+                        cursor: "pointer",
+                        border: "1px solid var(--line)",
+                        background: orderFilter === tab.key ? "var(--accent)" : "var(--white)",
+                        color: orderFilter === tab.key ? "#ffffff" : "var(--ink)",
+                        transition: "all 0.15s ease",
+                      }}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
 
-                    {/* READY NOTIFICATION BANNER WITH STORE TIMING */}
-                    {isReady && ord.expires_at && (
-                      <div
-                        style={{
-                          background: ord.is_deadline_updated ? "#f0fdf4" : "#ffffff",
-                          border: ord.is_deadline_updated ? "1.5px solid #22c55e" : "1px dashed #22c55e",
-                          borderRadius: "10px",
-                          padding: "12px 14px",
-                          margin: "10px 0 14px",
-                          fontSize: "13px",
-                          color: "#166534",
-                          lineHeight: "1.5",
-                        }}
-                      >
-                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "6px", marginBottom: "4px" }}>
-                          <strong>🎉 Your pieces are waiting in the fitting room!</strong>
-                          {ord.is_deadline_updated && (
-                            <span
-                              style={{
-                                background: "#dcfce7",
-                                color: "#15803d",
-                                fontSize: "11px",
-                                fontWeight: "700",
-                                padding: "2px 8px",
-                                borderRadius: "12px",
-                                border: "1px solid #bbf7d0",
-                              }}
-                            >
-                              ⏱️ Reservation Updated
-                            </span>
-                          )}
-                        </div>
-                        ⏰ <strong>Hold Deadline:</strong> Reserved for {getTrialTimeframeLabel(ord)} (Valid until {new Date(ord.expires_at).toLocaleString()}) (Store Hours: 10:00 AM – 9:00 PM).
-                        <br />
-                        Visit the fitting room, mention Order #{ord.id}, try on, and pay only for what you take!
-                      </div>
-                    )}
-
-                    {/* AUTO-CANCELLED EXPIRED BADGE */}
-                    {isExpired && (
-                      <div
-                        style={{
-                          background: "#fff1f2",
-                          border: "1px solid #fecdd3",
-                          borderRadius: "8px",
-                          padding: "10px 14px",
-                          margin: "10px 0 14px",
-                          fontSize: "13px",
-                          color: "#9f1239",
-                        }}
-                      >
-                        ⚠️ <strong>Trial Window Expired:</strong> The {getTrialTimeframeLabel(ord)} reservation ended (held until {new Date(ord.expires_at).toLocaleString()}), and your request has been cancelled.
-                      </div>
-                    )}
-
-                    {/* ITEMS LIST */}
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "10px" }}>
-                      {ord.items?.map((it) => (
-                        <span
-                          key={it.id}
-                          style={{
-                            background: "var(--paper)",
-                            border: "1px solid var(--line)",
-                            borderRadius: "8px",
-                            padding: "6px 10px",
-                            fontSize: "12px",
-                          }}
-                        >
-                          {it.product_name || "Piece"} (Size {it.size}) × {it.quantity}
-                        </span>
-                      ))}
+                {filteredOrders.length === 0 ? (
+                  <div className="empty" style={{ padding: "36px 20px" }}>
+                    <div className="empty-icon">🔍</div>
+                    <div className="empty-title">No requests in this view.</div>
+                    <div className="empty-text">
+                      Switch filters above to view your other trial requests.
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
+                    {filteredOrders.map((ord) => {
+                      const isReady = ord.status === "Ready for Pickup";
+                      const isCompleted = ord.status === "Completed";
+                      const isCancelled = ord.status === "Cancelled";
+                      const isExpired = isCancelled && ord.expires_at && new Date(ord.expires_at) <= new Date(ord.updated_at);
+
+                      const finalPaid = ord.final_price != null ? Number(ord.final_price) : Number(ord.total_price);
+                      const originalTotal = Number(ord.total_price);
+
+                      return (
+                        <div
+                          key={ord.id}
+                          style={{
+                            background: isReady ? "#f0fdf4" : "var(--white)",
+                            border: isReady ? "1.5px solid #86efac" : "1px solid var(--line)",
+                            borderRadius: "14px",
+                            padding: "20px",
+                            boxShadow: "0 4px 14px rgba(0,0,0,0.03)",
+                          }}
+                        >
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "10px", marginBottom: "12px" }}>
+                            <div>
+                              <strong style={{ fontSize: "16px" }}>Request #{ord.id}</strong>
+                              <span style={{ fontSize: "13px", color: "var(--muted)", marginLeft: "10px" }}>
+                                {new Date(ord.created_at).toLocaleDateString()}
+                              </span>
+                            </div>
+
+                            <span
+                              style={{
+                                padding: "4px 12px",
+                                borderRadius: "20px",
+                                fontSize: "12px",
+                                fontWeight: "700",
+                                background:
+                                  ord.status === "Ready for Pickup"
+                                    ? "#dcfce7"
+                                    : ord.status === "Accepted"
+                                      ? "#ede9fe"
+                                      : ord.status === "Completed"
+                                        ? "#e0f2fe"
+                                        : ord.status === "Cancelled"
+                                          ? "#fee2e2"
+                                          : "#fef3c7",
+                                color:
+                                  ord.status === "Ready for Pickup"
+                                    ? "#15803d"
+                                    : ord.status === "Accepted"
+                                      ? "#6d28d9"
+                                      : ord.status === "Completed"
+                                        ? "#0369a1"
+                                        : ord.status === "Cancelled"
+                                          ? "#b91c1c"
+                                          : "#b45309",
+                              }}
+                            >
+                              {ord.status === "Ready for Pickup" ? "✨ Ready to Try On!" : ord.status}
+                            </span>
+                          </div>
+
+                          {/* READY NOTIFICATION BANNER WITH STORE TIMING */}
+                          {isReady && ord.expires_at && (
+                            <div
+                              style={{
+                                background: ord.is_deadline_updated ? "#f0fdf4" : "#ffffff",
+                                border: ord.is_deadline_updated ? "1.5px solid #22c55e" : "1px dashed #22c55e",
+                                borderRadius: "10px",
+                                padding: "12px 14px",
+                                margin: "10px 0 14px",
+                                fontSize: "13px",
+                                color: "#166534",
+                                lineHeight: "1.5",
+                              }}
+                            >
+                              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "6px", marginBottom: "4px" }}>
+                                <strong>🎉 Your pieces are waiting in the fitting room!</strong>
+                                {ord.is_deadline_updated && (
+                                  <span
+                                    style={{
+                                      background: "#dcfce7",
+                                      color: "#15803d",
+                                      fontSize: "11px",
+                                      fontWeight: "700",
+                                      padding: "2px 8px",
+                                      borderRadius: "12px",
+                                      border: "1px solid #bbf7d0",
+                                    }}
+                                  >
+                                    ⏱️ Reservation Updated
+                                  </span>
+                                )}
+                              </div>
+                              ⏰ <strong>Hold Deadline:</strong> Reserved for {getTrialTimeframeLabel(ord)} (Valid until {new Date(ord.expires_at).toLocaleString()}) (Store Hours: 10:00 AM – 9:00 PM).
+                              <br />
+                              Visit the fitting room, mention Order #{ord.id}, try on, and pay only for what you take!
+                            </div>
+                          )}
+
+                          {/* AUTO-CANCELLED EXPIRED BADGE */}
+                          {isExpired && (
+                            <div
+                              style={{
+                                background: "#fff1f2",
+                                border: "1px solid #fecdd3",
+                                borderRadius: "8px",
+                                padding: "10px 14px",
+                                margin: "10px 0 14px",
+                                fontSize: "13px",
+                                color: "#9f1239",
+                              }}
+                            >
+                              ⚠️ <strong>Trial Window Expired:</strong> The {getTrialTimeframeLabel(ord)} reservation ended (held until {new Date(ord.expires_at).toLocaleString()}), and your request has been cancelled.
+                            </div>
+                          )}
+
+                          {/* ITEMS LIST: DETAILED PURCHASE VS RETURN BREAKDOWN FOR COMPLETED, CLEAN CHIPS FOR ACTIVE/CANCELLED */}
+                          {isCompleted ? (
+                            <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "10px" }}>
+                              {ord.items?.map((it) => {
+                                const boughtQty =
+                                  it.purchased_quantity !== null && it.purchased_quantity !== undefined
+                                    ? Number(it.purchased_quantity)
+                                    : it.is_restocked || it.status === "restocked"
+                                      ? 0
+                                      : it.quantity;
+                                const returnedQty = Math.max(0, it.quantity - boughtQty);
+                                const itemPaid = Number(it.price) * boughtQty;
+                                const isFullBuy = boughtQty === it.quantity;
+                                const isFullReturn = boughtQty === 0;
+
+                                return (
+                                  <div
+                                    key={it.id}
+                                    style={{
+                                      display: "flex",
+                                      justifyContent: "space-between",
+                                      alignItems: "center",
+                                      flexWrap: "wrap",
+                                      gap: "8px",
+                                      background: "var(--paper)",
+                                      border: "1px solid var(--line)",
+                                      borderRadius: "10px",
+                                      padding: "10px 14px",
+                                      fontSize: "13px",
+                                    }}
+                                  >
+                                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                                      <strong>{it.product_name || "Piece"}</strong>
+                                      <span style={{ color: "var(--muted)", fontSize: "12px" }}>
+                                        (Size {it.size}) • Requested: {it.quantity}
+                                      </span>
+                                    </div>
+
+                                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                                      {isFullBuy ? (
+                                        <span
+                                          style={{
+                                            background: "#dcfce7",
+                                            color: "#15803d",
+                                            padding: "3px 10px",
+                                            borderRadius: "12px",
+                                            fontSize: "11.5px",
+                                            fontWeight: "700",
+                                          }}
+                                        >
+                                          ✓ Purchased {it.quantity > 1 ? `(${boughtQty})` : ""}
+                                        </span>
+                                      ) : isFullReturn ? (
+                                        <span
+                                          style={{
+                                            background: "#fef3c7",
+                                            color: "#b45309",
+                                            padding: "3px 10px",
+                                            borderRadius: "12px",
+                                            fontSize: "11.5px",
+                                            fontWeight: "700",
+                                          }}
+                                        >
+                                          ⟲ Not Purchased (Returned to Store)
+                                        </span>
+                                      ) : (
+                                        <>
+                                          <span
+                                            style={{
+                                              background: "#dcfce7",
+                                              color: "#15803d",
+                                              padding: "3px 10px",
+                                              borderRadius: "12px",
+                                              fontSize: "11.5px",
+                                              fontWeight: "700",
+                                            }}
+                                          >
+                                            ✓ Bought {boughtQty} of {it.quantity}
+                                          </span>
+                                          <span
+                                            style={{
+                                              background: "#fef3c7",
+                                              color: "#b45309",
+                                              padding: "3px 10px",
+                                              borderRadius: "12px",
+                                              fontSize: "11.5px",
+                                              fontWeight: "700",
+                                            }}
+                                          >
+                                            ⟲ Returned {returnedQty}
+                                          </span>
+                                        </>
+                                      )}
+
+                                      <strong style={{ minWidth: "66px", textAlign: "right", color: isFullReturn ? "var(--muted)" : "var(--ink)" }}>
+                                        ₹{itemPaid.toLocaleString("en-IN")}
+                                      </strong>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+
+                              {/* COMPLETED RECEIPT SUMMARY */}
+                              <div
+                                style={{
+                                  display: "flex",
+                                  justifyContent: "space-between",
+                                  alignItems: "center",
+                                  flexWrap: "wrap",
+                                  gap: "8px",
+                                  borderTop: "1px dashed var(--line)",
+                                  marginTop: "6px",
+                                  paddingTop: "10px",
+                                  fontSize: "13px",
+                                }}
+                              >
+                                <span style={{ color: "var(--muted)" }}>
+                                  Original Bag Value:{" "}
+                                  <span style={{ textDecoration: finalPaid !== originalTotal ? "line-through" : "none" }}>
+                                    ₹{originalTotal.toLocaleString("en-IN")}
+                                  </span>
+                                </span>
+                                <span style={{ color: "#15803d", fontWeight: "700", fontSize: "14px" }}>
+                                  Final Paid in Store: ₹{finalPaid.toLocaleString("en-IN")}
+                                </span>
+                              </div>
+                            </div>
+                          ) : (
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "10px" }}>
+                              {ord.items?.map((it) => (
+                                <span
+                                  key={it.id}
+                                  style={{
+                                    background: "var(--paper)",
+                                    border: "1px solid var(--line)",
+                                    borderRadius: "8px",
+                                    padding: "6px 10px",
+                                    fontSize: "12px",
+                                  }}
+                                >
+                                  {it.product_name || "Piece"} (Size {it.size}) × {it.quantity}
+                                  {isCancelled && " • Returned to Store"}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </section>
       )}
 

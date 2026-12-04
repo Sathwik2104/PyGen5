@@ -662,6 +662,98 @@ class CustomerCartAPITests(TestCase):
         self.assertEqual(len(final_cart_res.data), 0)
 
 
+class PartialQuantityCheckoutTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.orders_url = reverse('order-list-create')
+        self.revenue_url = reverse('store-revenue')
+
+        self.owner = User.objects.create_user(
+            username='owner_partial',
+            email='owner_partial@example.com',
+            password='Password123!',
+            role=UserRole.STORE_OWNER,
+            is_active=True
+        )
+        self.customer_a = User.objects.create_user(
+            username='cust_a',
+            email='cust_a@example.com',
+            password='Password123!',
+            role=UserRole.CUSTOMER,
+            is_active=True
+        )
+        self.customer_b = User.objects.create_user(
+            username='cust_b',
+            email='cust_b@example.com',
+            password='Password123!',
+            role=UserRole.CUSTOMER,
+            is_active=True
+        )
+        self.product = Product.objects.create(
+            created_by=self.owner,
+            name='Classic Formal Shirt',
+            price=1000.00,
+            category='Men',
+            size_m=5
+        )
+
+    def test_partial_quantity_purchase_restocks_remainder_for_next_customer(self):
+        # 1. Customer A reserves all 5 units -> stock becomes 0
+        self.client.force_authenticate(user=self.customer_a)
+        res_a = self.client.post(self.orders_url, {
+            'items': [{'product_id': self.product.id, 'size': 'M', 'quantity': 5}]
+        }, format='json')
+        self.assertEqual(res_a.status_code, status.HTTP_201_CREATED)
+        order_a_id = res_a.data['order']['id']
+        item_a_id = res_a.data['order']['items'][0]['id']
+
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.size_m, 0)
+
+        # 2. Customer B tries to order 2 while Customer A's trial is still open -> blocked (no double-booking)
+        self.client.force_authenticate(user=self.customer_b)
+        res_b_blocked = self.client.post(self.orders_url, {
+            'items': [{'product_id': self.product.id, 'size': 'M', 'quantity': 2}]
+        }, format='json')
+        self.assertEqual(res_b_blocked.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 3. Store owner completes Customer A's trial with 3 bought (2 restocked atomically)
+        self.client.force_authenticate(user=self.owner)
+        comp_res = self.client.patch(reverse('order-detail', kwargs={'pk': order_a_id}), {
+            'status': OrderStatus.COMPLETED,
+            'item_actions': [
+                {'item_id': item_a_id, 'action': 'partial', 'purchased_quantity': 3}
+            ]
+        }, format='json')
+        self.assertEqual(comp_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(float(comp_res.data['final_price']), 3000.00)
+        self.assertEqual(comp_res.data['items'][0]['purchased_quantity'], 3)
+        self.assertEqual(comp_res.data['items'][0]['restocked_quantity'], 2)
+        self.assertEqual(comp_res.data['items'][0]['status'], OrderItemStatus.PARTIALLY_PURCHASED)
+
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.size_m, 2)
+
+        # 4. Customer B can now successfully order the 2 restocked units
+        self.client.force_authenticate(user=self.customer_b)
+        res_b_ok = self.client.post(self.orders_url, {
+            'items': [{'product_id': self.product.id, 'size': 'M', 'quantity': 2}]
+        }, format='json')
+        self.assertEqual(res_b_ok.status_code, status.HTTP_201_CREATED)
+
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.size_m, 0)
+
+        # 5. Store Revenue Analytics accurately counts 3 sold and 2 restocked from Customer A
+        self.client.force_authenticate(user=self.owner)
+        rev_res = self.client.get(self.revenue_url, {'period': 'all'})
+        self.assertEqual(rev_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(rev_res.data['total_revenue'], 3000.00)
+        self.assertEqual(rev_res.data['items_sold_count'], 3)
+        self.assertEqual(rev_res.data['items_restocked_count'], 2)
+
+
+
 
 
 

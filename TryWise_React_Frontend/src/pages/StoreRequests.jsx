@@ -25,8 +25,19 @@ export default function StoreRequests({ onOpenLogin }) {
   const [previewImage, setPreviewImage] = useState(null);
   const [holdUpdateSuccess, setHoldUpdateSuccess] = useState({});
 
-  // Per-order, per-item checkout decisions: { [orderId]: { [itemId]: 'purchased' | 'restocked' } }
+  // Per-order, per-item purchased quantities: { [orderId]: { [itemId]: number (0..item.quantity) } }
   const [itemDecisions, setItemDecisions] = useState({});
+
+  // Resolve initial/current purchased quantity for an OrderItem
+  const resolveItemPurchasedQty = (item) => {
+    if (item.purchased_quantity !== null && item.purchased_quantity !== undefined) {
+      return Math.max(0, Math.min(item.quantity, Number(item.purchased_quantity)));
+    }
+    if (item.is_restocked || item.status === "restocked") {
+      return 0;
+    }
+    return item.quantity;
+  };
 
   // Revenue analytics state
   const [revenueData, setRevenueData] = useState(null);
@@ -52,13 +63,12 @@ export default function StoreRequests({ onOpenLogin }) {
       const data = await fetchOrders(tokens?.access);
       setOrders(data);
 
-      // Initialize default decisions for active orders:
-      // If item was already restocked, set 'restocked'; otherwise default to 'purchased'
+      // Initialize purchased quantities for active orders:
       const initialDecisions = {};
       data.forEach((order) => {
         initialDecisions[order.id] = {};
         order.items.forEach((item) => {
-          initialDecisions[order.id][item.id] = item.is_restocked || item.status === "restocked" ? "restocked" : "purchased";
+          initialDecisions[order.id][item.id] = resolveItemPurchasedQty(item);
         });
       });
       setItemDecisions(initialDecisions);
@@ -172,13 +182,14 @@ export default function StoreRequests({ onOpenLogin }) {
     }
   }, [tokens, revenuePeriod, customYear, customMonth]);
 
-  // Toggle item action (purchased vs restocked)
-  const handleToggleItemAction = (orderId, itemId, action) => {
+  // Set exact purchased quantity for an item (0..maxQty)
+  const handleSetItemPurchasedQty = (orderId, itemId, maxQty, nextQty) => {
+    const clamped = Math.max(0, Math.min(maxQty, Number(nextQty) || 0));
     setItemDecisions((prev) => ({
       ...prev,
       [orderId]: {
         ...(prev[orderId] || {}),
-        [itemId]: action,
+        [itemId]: clamped,
       },
     }));
   };
@@ -201,18 +212,23 @@ export default function StoreRequests({ onOpenLogin }) {
     try {
       setUpdatingId(orderId);
 
-      // Build item actions payload with robust database fallback
+      // Build item actions payload supporting both full & partial quantities
       const orderDecisions = itemDecisions[orderId] || {};
       const item_actions = order.items.map((item) => {
-        const decision =
+        const boughtQty =
           orderDecisions[item.id] !== undefined
             ? orderDecisions[item.id]
-            : item.is_restocked || item.status === "restocked"
+            : resolveItemPurchasedQty(item);
+        const action =
+          boughtQty === 0
             ? "restocked"
+            : boughtQty < item.quantity
+            ? "partial"
             : "purchased";
         return {
           item_id: item.id,
-          action: decision,
+          action,
+          purchased_quantity: boughtQty,
         };
       });
 
@@ -239,13 +255,12 @@ export default function StoreRequests({ onOpenLogin }) {
         showToast("Order accepted! Customer notified via email.", "success");
       }
 
-      // Re-synchronize item decisions from the updated order items
+      // Re-synchronize purchased quantities from the updated order items
       if (updated?.items) {
         setItemDecisions((prev) => {
           const updatedOrderDecs = { ...(prev[orderId] || {}) };
           updated.items.forEach((it) => {
-            updatedOrderDecs[it.id] =
-              it.is_restocked || it.status === "restocked" ? "restocked" : "purchased";
+            updatedOrderDecs[it.id] = resolveItemPurchasedQty(it);
           });
           return {
             ...prev,
@@ -497,39 +512,30 @@ export default function StoreRequests({ onOpenLogin }) {
           const isFinished = order.status === "Completed" || order.status === "Cancelled";
           const orderDecs = itemDecisions[order.id] || {};
 
-          // Calculate live estimated bill for items marked as purchased with robust fallback
+          // Calculate live estimated bill and piece counts (supporting partial quantities)
           const calculatedBill = order.items.reduce((sum, item) => {
-            const decision =
+            const boughtQty =
               orderDecs[item.id] !== undefined
                 ? orderDecs[item.id]
-                : item.is_restocked || item.status === "restocked"
-                ? "restocked"
-                : "purchased";
-            if (decision === "purchased") {
-              return sum + Number(item.price) * item.quantity;
-            }
-            return sum;
+                : resolveItemPurchasedQty(item);
+            return sum + Number(item.price) * boughtQty;
           }, 0);
 
-          const purchasedCount = order.items.filter((it) => {
-            const decision =
+          const purchasedCount = order.items.reduce((sum, it) => {
+            const boughtQty =
               orderDecs[it.id] !== undefined
                 ? orderDecs[it.id]
-                : it.is_restocked || it.status === "restocked"
-                ? "restocked"
-                : "purchased";
-            return decision === "purchased";
-          }).length;
+                : resolveItemPurchasedQty(it);
+            return sum + boughtQty;
+          }, 0);
 
-          const restockedCount = order.items.filter((it) => {
-            const decision =
+          const restockedCount = order.items.reduce((sum, it) => {
+            const boughtQty =
               orderDecs[it.id] !== undefined
                 ? orderDecs[it.id]
-                : it.is_restocked || it.status === "restocked"
-                ? "restocked"
-                : "purchased";
-            return decision === "restocked";
-          }).length;
+                : resolveItemPurchasedQty(it);
+            return sum + Math.max(0, it.quantity - boughtQty);
+          }, 0);
 
           return (
             <article key={order.id} className="order-card" style={{ marginBottom: "28px" }}>
@@ -635,12 +641,14 @@ export default function StoreRequests({ onOpenLogin }) {
               {/* ORDER ITEMS */}
               <div className="order-items-list">
                 {order.items.map((item) => {
-                  const currentDecision =
+                  const boughtQty =
                     orderDecs[item.id] !== undefined
                       ? orderDecs[item.id]
-                      : item.is_restocked || item.status === "restocked"
-                      ? "restocked"
-                      : "purchased";
+                      : resolveItemPurchasedQty(item);
+                  const restockQty = Math.max(0, item.quantity - boughtQty);
+                  const isAllBought = boughtQty === item.quantity;
+                  const isAllRestocked = boughtQty === 0;
+                  const isPartial = boughtQty > 0 && boughtQty < item.quantity;
 
                   return (
                     <div key={item.id} className="order-item-row" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
@@ -681,34 +689,109 @@ export default function StoreRequests({ onOpenLogin }) {
                         </span>
 
                         <span className="order-item-price">
-                          ₹{(Number(item.price) * item.quantity).toLocaleString("en-IN")}
+                          ₹{(Number(item.price) * (isFinished ? resolveItemPurchasedQty(item) : boughtQty)).toLocaleString("en-IN")}
                         </span>
 
-                        {/* FULFILLMENT / RESTOCK TOGGLE */}
+                        {/* FULFILLMENT / RESTOCK CONTROL */}
                         {isFinished ? (
                           <span
                             className={`order-item-decision-pill ${
-                              item.is_restocked || item.status === "restocked" ? "restocked" : "purchased"
+                              isAllRestocked
+                                ? "restocked"
+                                : isPartial
+                                ? "partial"
+                                : "purchased"
                             }`}
                           >
-                            {item.is_restocked || item.status === "restocked" ? "⟲ Restocked to Rack" : "✓ Purchased"}
+                            {isAllRestocked
+                              ? item.quantity > 1
+                                ? `⟲ Restocked (${item.quantity})`
+                                : "⟲ Restocked to Rack"
+                              : isPartial
+                              ? `✓ Bought ${boughtQty} of ${item.quantity} • ⟲ Restocked ${restockQty}`
+                              : item.quantity > 1
+                              ? `✓ Purchased (${item.quantity})`
+                              : "✓ Purchased"}
                           </span>
+                        ) : item.quantity > 1 ? (
+                          <div className="qty-checkout-controls">
+                            <div className="qty-checkout-stepper">
+                              <button
+                                type="button"
+                                className="qty-checkout-step-btn"
+                                disabled={boughtQty <= 0}
+                                onClick={() =>
+                                  handleSetItemPurchasedQty(order.id, item.id, item.quantity, boughtQty - 1)
+                                }
+                                title="Decrease purchased quantity"
+                              >
+                                -
+                              </button>
+                              <span className="qty-checkout-count">
+                                Bought: {boughtQty}/{item.quantity}
+                              </span>
+                              <button
+                                type="button"
+                                className="qty-checkout-step-btn"
+                                disabled={boughtQty >= item.quantity}
+                                onClick={() =>
+                                  handleSetItemPurchasedQty(order.id, item.id, item.quantity, boughtQty + 1)
+                                }
+                                title="Increase purchased quantity"
+                              >
+                                +
+                              </button>
+                            </div>
+
+                            <div className="order-item-decision-toggle">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleSetItemPurchasedQty(order.id, item.id, item.quantity, item.quantity)
+                                }
+                                className={`decision-toggle-btn ${
+                                  isAllBought ? "bought-active" : "bought-inactive"
+                                }`}
+                              >
+                                All {item.quantity}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleSetItemPurchasedQty(order.id, item.id, item.quantity, 0)
+                                }
+                                className={`decision-toggle-btn ${
+                                  isAllRestocked ? "restock-active" : "restock-inactive"
+                                }`}
+                              >
+                                None
+                              </button>
+                            </div>
+
+                            <span
+                              className={`qty-checkout-restock-tag ${
+                                restockQty > 0 ? "has-restock" : "no-restock"
+                              }`}
+                            >
+                              {restockQty > 0 ? `⟲ Restock: ${restockQty}` : "✓ Keep All"}
+                            </span>
+                          </div>
                         ) : (
                           <div className="order-item-decision-toggle">
                             <button
                               type="button"
-                              onClick={() => handleToggleItemAction(order.id, item.id, "purchased")}
+                              onClick={() => handleSetItemPurchasedQty(order.id, item.id, 1, 1)}
                               className={`decision-toggle-btn ${
-                                currentDecision === "purchased" ? "bought-active" : "bought-inactive"
+                                isAllBought ? "bought-active" : "bought-inactive"
                               }`}
                             >
                               ✓ Bought
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleToggleItemAction(order.id, item.id, "restocked")}
+                              onClick={() => handleSetItemPurchasedQty(order.id, item.id, 1, 0)}
                               className={`decision-toggle-btn ${
-                                currentDecision === "restocked" ? "restock-active" : "restock-inactive"
+                                isAllRestocked ? "restock-active" : "restock-inactive"
                               }`}
                             >
                               ⟲ Restock

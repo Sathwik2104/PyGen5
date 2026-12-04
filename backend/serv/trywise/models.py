@@ -105,6 +105,7 @@ class Order(models.Model):
 class OrderItemStatus(models.TextChoices):
     RESERVED = 'reserved', 'Reserved'
     PURCHASED = 'purchased', 'Purchased'
+    PARTIALLY_PURCHASED = 'partially_purchased', 'Partially Purchased'
     RESTOCKED = 'restocked', 'Restocked'
 
 
@@ -130,9 +131,18 @@ class OrderItem(models.Model):
     product_image_url = models.CharField(max_length=500, blank=True, default='', null=True)
     size = models.CharField(max_length=5)  # 'S', 'M', 'L', 'XL'
     quantity = models.PositiveIntegerField(default=1)
+    purchased_quantity = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Number of units actually purchased by customer upon completion"
+    )
+    restocked_quantity = models.PositiveIntegerField(
+        default=0,
+        help_text="Number of unpurchased units already returned to product inventory"
+    )
     price = models.DecimalField(max_digits=10, decimal_places=2)
     status = models.CharField(
-        max_length=20,
+        max_length=25,
         choices=OrderItemStatus.choices,
         default=OrderItemStatus.RESERVED
     )
@@ -140,6 +150,24 @@ class OrderItem(models.Model):
         default=False,
         help_text="Flag to indicate whether unpurchased item stock was returned to inventory"
     )
+
+    @property
+    def effective_purchased_quantity(self):
+        if self.purchased_quantity is not None:
+            return min(self.quantity, max(0, self.purchased_quantity))
+        if self.status == OrderItemStatus.RESTOCKED or self.is_restocked:
+            return 0
+        return self.quantity
+
+    @property
+    def effective_restocked_quantity(self):
+        if self.purchased_quantity is not None:
+            return max(0, self.quantity - self.effective_purchased_quantity)
+        if self.restocked_quantity > 0:
+            return min(self.quantity, self.restocked_quantity)
+        if self.status == OrderItemStatus.RESTOCKED or self.is_restocked:
+            return self.quantity
+        return 0
 
     def __str__(self):
         name = self.product.name if self.product else (self.product_name or "Deleted Product")
