@@ -40,8 +40,9 @@ Imagine walking into a boutique on a crowded weekend. Instead of digging through
 
 ## 🌟 Key Features
 
-### 1. Smart Search, Cloud "Bag It" Cart & Hybrid Trial Requests
-- **Dynamic Search & Filtering:** Real-time debounced search across product titles and categories, with low-stock urgency badges (`< 5 left in stock`).
+### 1. Smart Search, Adaptive Grid, Cloud "Bag It" Cart & Hybrid Trial Requests
+- **Dynamic Search & Adaptive Layout:** Real-time debounced search across product titles and categories, with low-stock urgency badges (`< 5 left in stock`) and an adaptive catalog grid (`1200px` / `3` columns when the store catalog has ≤ 9 items, expanding and latching to `1460px` / `4` per row once > 9 items so switching tabs or typing in search never shifts the toolbar, and updating immediately when products are added or deleted).
+- **Multi-Size Inline Bag Controls:** Size buttons display bagged counts per size (e.g. `M×1, S×1`), and the `+ Bag It` button transforms into an inline `[ − | N in Bag | + ]` stepper synchronized with the cloud—paired with a visual pulse on the header `Bag It` pill and centered below-header toast confirmations.
 - **Cross-Device Cloud Cart Persistence (`/api/cart/`):** Items added to **Bag It** are saved to your account in the cloud (`CustomerCartItem`), so you can build a bag on your laptop at home and view it seamlessly on your smartphone when arriving at the store.
 - **Customer Hybrid Requests Tab ("My Trial Requests"):**
   - Filter requests cleanly across **All**, **Active Trials**, **Completed**, and **Cancelled**.

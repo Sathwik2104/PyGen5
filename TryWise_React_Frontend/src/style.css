@@ -174,6 +174,54 @@ nav button:hover {
     font-style: normal;
     padding: 2px 6px;
     margin-left: 4px;
+    display: inline-block;
+    transition: background 0.2s ease;
+}
+
+.pill-bag {
+    position: relative;
+}
+
+.pill-bag.bag-pulse-active {
+    animation: bagPillAttention 0.78s cubic-bezier(0.22, 1, 0.36, 1);
+    border-color: var(--accent) !important;
+    background: #f5f3ff;
+}
+
+.pill-bag.bag-pulse-active i {
+    animation: bagCountPop 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+    background: var(--accent);
+}
+
+@keyframes bagPillAttention {
+    0% {
+        transform: scale(1);
+        box-shadow: 0 0 0 0 rgba(139, 92, 246, 0.55);
+    }
+    35% {
+        transform: scale(1.13);
+        box-shadow: 0 0 0 10px rgba(139, 92, 246, 0.2);
+    }
+    70% {
+        transform: scale(0.97);
+        box-shadow: 0 0 0 14px rgba(139, 92, 246, 0);
+    }
+    100% {
+        transform: scale(1);
+        box-shadow: 0 0 0 0 rgba(139, 92, 246, 0);
+    }
+}
+
+@keyframes bagCountPop {
+    0% {
+        transform: scale(1);
+    }
+    40% {
+        transform: scale(1.42);
+    }
+    100% {
+        transform: scale(1);
+    }
 }
 
 /* Header Guest Sign In / Sign Up Buttons */
@@ -1026,7 +1074,35 @@ h2 em {
 .grid {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: 18px;
+    gap: 20px;
+}
+
+.grid.grid-3 {
+    grid-template-columns: repeat(3, 1fr);
+}
+
+.grid.grid-4 {
+    grid-template-columns: repeat(4, 1fr);
+}
+
+@media (max-width: 1120px) {
+    .grid.grid-4 {
+        grid-template-columns: repeat(3, 1fr);
+    }
+}
+
+@media (max-width: 860px) {
+    .grid.grid-3,
+    .grid.grid-4 {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
+@media (max-width: 540px) {
+    .grid.grid-3,
+    .grid.grid-4 {
+        grid-template-columns: 1fr;
+    }
 }
 
 .product {
@@ -1748,23 +1824,43 @@ footer p {
     padding-top: 12px;
 }
 
+.size-selector-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+}
+
 .size-selector-label {
     display: block;
     font-size: 12px;
     font-weight: 600;
     color: var(--muted);
-    margin-bottom: 6px;
+    margin-bottom: 0;
     text-transform: uppercase;
     letter-spacing: 0.5px;
 }
 
+.size-inbag-summary {
+    font-size: 11px;
+    font-weight: 700;
+    color: #6d28d9;
+    background: #f5f3ff;
+    border: 1px solid #ddd6fe;
+    padding: 2px 8px;
+    border-radius: 10px;
+}
+
 .size-btn-group {
     display: flex;
-    gap: 6px;
+    gap: 8px;
     margin-bottom: 10px;
 }
 
 .size-picker-btn {
+    position: relative;
     width: 36px;
     height: 36px;
     padding: 0;
@@ -1779,6 +1875,81 @@ footer p {
     display: flex;
     align-items: center;
     justify-content: center;
+}
+
+.size-picker-btn.has-in-bag:not(.active) {
+    border-color: #c4b5fd;
+    background: #faf5ff;
+}
+
+.size-bag-dot {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #ffffff;
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 17px;
+    text-align: center;
+    box-shadow: 0 2px 6px rgba(109, 40, 217, 0.35);
+    border: 1.5px solid var(--white);
+}
+
+.product-bag-stepper {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: #ecfdf5;
+    border: 1.5px solid #10b981;
+    border-radius: 10px;
+    padding: 4px;
+    gap: 6px;
+    transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.product-bag-stepper.is-pulsed {
+    box-shadow: 0 4px 14px rgba(16, 185, 129, 0.28);
+    transform: scale(1.015);
+}
+
+.product-bag-step-btn {
+    width: 34px;
+    height: 32px;
+    border: none;
+    border-radius: 7px;
+    background: #10b981;
+    color: #ffffff;
+    font-size: 16px;
+    font-weight: 800;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    transition: background 0.15s ease;
+}
+
+.product-bag-step-btn:hover:not(:disabled) {
+    background: #059669;
+}
+
+.product-bag-step-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.product-bag-step-label {
+    flex: 1;
+    text-align: center;
+    font-size: 13px;
+    font-weight: 700;
+    color: #065f46;
 }
 
 .size-picker-btn:hover:not(:disabled) {
@@ -2652,13 +2823,16 @@ footer p {
 
 .toast-container {
     position: fixed;
-    top: 24px;
-    right: 24px;
+    top: 88px;
+    left: 50%;
+    transform: translateX(-50%);
     display: flex;
     flex-direction: column;
+    align-items: center;
     gap: 10px;
     z-index: 99999;
     pointer-events: none;
+    width: min(460px, calc(100vw - 32px));
 }
 
 .toast-card {
@@ -2672,8 +2846,8 @@ footer p {
     border-radius: 12px;
     border: 1px solid #e2e8f0;
     box-shadow: 0 12px 36px rgba(0, 0, 0, 0.12);
-    min-width: 290px;
-    max-width: 440px;
+    min-width: 280px;
+    max-width: 100%;
     animation: toastSlideIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -2685,6 +2859,10 @@ footer p {
     border-left: 4px solid #ef4444;
 }
 
+.toast-card.toast-info {
+    border-left: 4px solid var(--accent);
+}
+
 .toast-icon {
     font-weight: 800;
     font-size: 16px;
@@ -2693,6 +2871,10 @@ footer p {
 
 .toast-card.toast-error .toast-icon {
     color: #ef4444;
+}
+
+.toast-card.toast-info .toast-icon {
+    color: var(--accent);
 }
 
 .toast-msg {
