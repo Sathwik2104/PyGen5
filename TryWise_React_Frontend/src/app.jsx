@@ -16,7 +16,7 @@ import "./style.css";
 
 function MainContent() {
   const { user, tokens } = useAuth();
-  const [loginModal, setLoginModal] = useState(null); // 'choose', 'customer', 'store', 'register'
+  const [loginModal, setLoginModal] = useState(null); // 'login' | 'register'
   const [addProductModal, setAddProductModal] = useState(false);
   const [page, setPage] = useState("home");
   const [category, setCategory] = useState("All");
@@ -87,7 +87,7 @@ function MainContent() {
 
     if (!user) {
       setPostLoginIntent({ page: "products", category: cat, search: initialSearch });
-      setLoginModal("customer");
+      setLoginModal("login");
       return;
     }
 
@@ -100,7 +100,7 @@ function MainContent() {
   // Add item to cart with selected size
   const addToCart = (item) => {
     if (!user) {
-      setLoginModal("customer");
+      setLoginModal("login");
       return;
     }
 

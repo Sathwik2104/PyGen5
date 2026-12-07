@@ -176,6 +176,26 @@ nav button:hover {
     margin-left: 4px;
 }
 
+/* Header Guest Sign In / Sign Up Buttons */
+
+.header-auth-btns {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.header-signin-btn {
+    padding: 8px 18px;
+    font-weight: 600;
+    font-size: 13.5px;
+    color: var(--ink);
+}
+
+.header-signup-btn {
+    padding: 9px 20px;
+    font-size: 13.5px;
+}
+
 /* Profile Toggle */
 
 .profile {

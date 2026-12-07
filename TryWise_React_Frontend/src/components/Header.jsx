@@ -76,35 +76,35 @@ export default function Header({
           </button>
         )}
 
-        {/* PROFILE TOGGLE */}
-        <button
-          className="profile"
-          onClick={() => setProfileOpen(!profileOpen)}
-          aria-expanded={profileOpen}
-          title="Account Profile"
-        >
-          <span>{user ? user.first_name || user.username : "Profile"}</span>
-          <span className={`profile-caret ${profileOpen ? "open" : ""}`}>
-            <svg
-              width="12"
-              height="12"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+        {/* PROFILE TOGGLE (LOGGED IN) OR DIRECT SIGN IN / SIGN UP (GUEST) */}
+        {user ? (
+          <>
+            <button
+              className="profile"
+              onClick={() => setProfileOpen(!profileOpen)}
+              aria-expanded={profileOpen}
+              title="Account Profile"
             >
-              <polyline points="6 9 12 15 18 9" />
-            </svg>
-          </span>
-        </button>
+              <span>{user.first_name || user.username}</span>
+              <span className={`profile-caret ${profileOpen ? "open" : ""}`}>
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </span>
+            </button>
 
-        {/* PROFILE DROPDOWN */}
-        {profileOpen && (
-          <div className="menu">
-            {user ? (
-              <>
+            {/* PROFILE DROPDOWN */}
+            {profileOpen && (
+              <div className="menu">
                 <strong>
                   {user.first_name ? `${user.first_name} ${user.last_name || ""}` : user.username}
                 </strong>
@@ -149,39 +149,31 @@ export default function Header({
                 )}
 
                 <button onClick={handleLogout}>Logout</button>
-              </>
-            ) : (
-              <>
-                <strong>Welcome to TryWise</strong>
-
-                <button
-                  onClick={() => {
-                    setLoginModal("customer");
-                    setProfileOpen(false);
-                  }}
-                >
-                  Login as Customer
-                </button>
-
-                <button
-                  onClick={() => {
-                    setLoginModal("store");
-                    setProfileOpen(false);
-                  }}
-                >
-                  Login as Store Owner
-                </button>
-
-                <button
-                  onClick={() => {
-                    setLoginModal("register");
-                    setProfileOpen(false);
-                  }}
-                >
-                  Register
-                </button>
-              </>
+              </div>
             )}
+          </>
+        ) : (
+          <div className="header-auth-btns">
+            <button
+              type="button"
+              className="pill header-signin-btn"
+              onClick={() => {
+                setProfileOpen(false);
+                setLoginModal("login");
+              }}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              className="pill pill-primary header-signup-btn"
+              onClick={() => {
+                setProfileOpen(false);
+                setLoginModal("register");
+              }}
+            >
+              Sign Up
+            </button>
           </div>
         )}
       </div>

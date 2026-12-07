@@ -141,10 +141,10 @@ export default function Cart({ cart, setCart, setPage, goProducts, onOpenLogin }
           </p>
           <button
             className="primary"
-            onClick={() => onOpenLogin && onOpenLogin("customer")}
+            onClick={() => onOpenLogin && onOpenLogin("login")}
             style={{ padding: "12px 28px", borderRadius: "25px" }}
           >
-            Log In as Customer ↗
+            Sign In ↗
           </button>
         </div>
       </main>
