@@ -11,7 +11,7 @@ TryWise bridges the gap between physical boutique retail and digital convenience
 
 ---
 
-## 💡 What is TryWise? (In Plain English)
+## 💡 What is TryWise?
 
 Imagine walking into a boutique on a crowded weekend. Instead of digging through messy clothing racks, searching for sizes, or waiting in line for a fitting room only to find out an item doesn't fit:
 
