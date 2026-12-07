@@ -470,8 +470,8 @@ export default function Chatbot({ addToCart, goProducts, onOpenLogin }) {
             sender: "bot",
             type: "products",
             text: chatResponse.reply,
-            products: chatResponse.products.slice(0, 8),
-            totalCount: chatResponse.products.length,
+            products: chatResponse.products.slice(0, 3),
+            totalCount: chatResponse.total_count ?? chatResponse.products.length,
             filterMeta: chatResponse.filters || { category: "All", search: text },
             timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
           },
@@ -507,8 +507,11 @@ export default function Chatbot({ addToCart, goProducts, onOpenLogin }) {
               id: `bot_${Date.now()}`,
               sender: "bot",
               type: "products",
-              text: `✨ I found **${results.length}** item(s) matching your request. Select your size and tap **+ Bag It** to reserve for your in-store trial:`,
-              products: results.slice(0, 8),
+              text:
+                results.length > 3
+                  ? `✨ Showing **3** top matches (out of ${results.length}) for your request. Select your size and tap **+ Bag It**, or explore more below:`
+                  : `✨ I found **${results.length}** item(s) matching your request. Select your size and tap **+ Bag It** to reserve for your in-store trial:`,
+              products: results.slice(0, 3),
               totalCount: results.length,
               filterMeta: { category, search: cleanKeywords, maxPrice },
               timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
