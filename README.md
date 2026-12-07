@@ -53,7 +53,7 @@ Imagine walking into a boutique on a crowded weekend. Instead of digging through
 - **Customer-Only Access:** Exclusively available to logged-in customers; cleanly hidden for guests and store staff.
 - **Hybrid AI Architecture:**
   - **Tier 1 (Instant Zero-Cost):** Resolves frequent store policies (reservation time limits, fitting room rules, payment methods, returns) locally in `<10ms`.
-  - **Tier 2 (Groq Cloud AI):** Powered by Groq Cloud's ultra-fast `openai/gpt-oss-120b` engine (~200ms latency) for conversational styling advice, occasion suggestions, and outfit recommendations with direct `+ Bag It` cards.
+  - **Tier 2 (Groq Cloud AI):** Powered by Groq Cloud's ultra-fast `openai/gpt-oss-120b` engine (~200ms latency) for conversational styling advice, occasion suggestions, and top **3** outfit recommendations with direct `+ Bag It` cards (plus a 1-click button to explore the rest in the Products Tab).
   - **Tier 3 (Local Catalog Fallback):** Gracefully falls back to real-time database catalog extraction if network or AI rate limits are encountered.
 - **Occasion-Aware Navigation:** Asking for occasion queries (e.g., *"party wear"*, *"wedding"*, *"formal"*) recommends matching items and links cleanly to the corresponding collection (`Men` or `Women`) without locking the Products search bar to empty literal title matches.
 

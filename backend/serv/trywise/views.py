@@ -1830,15 +1830,21 @@ class ChatAssistantView(APIView):
             products = Product.objects.all()
             filter_search = ''
 
-        serialized_products = ProductSerializer(products[:8], many=True, context={'request': request}).data
+        total_matches = products.count()
+        serialized_products = ProductSerializer(products[:3], many=True, context={'request': request}).data
 
         if not ai_reply:
             if serialized_products:
                 cat_desc = f" in {filter_category}" if filter_category != 'All' else ""
                 price_desc = f" under ₹{int(filter_max_price):,}" if filter_max_price else ""
                 kw_desc = f" for '{filter_search}'" if filter_search else ""
+                showing_text = (
+                    f"top **{len(serialized_products)}** of {total_matches} picks"
+                    if total_matches > len(serialized_products)
+                    else f"**{len(serialized_products)}** recommended item{'s' if len(serialized_products) != 1 else ''}"
+                )
                 ai_reply = (
-                    f"✨ I found **{len(serialized_products)}** recommended item{'s' if len(serialized_products) != 1 else ''}{cat_desc}{kw_desc}{price_desc}! "
+                    f"✨ Here are the {showing_text}{cat_desc}{kw_desc}{price_desc}! "
                     f"Pick your size and tap **+ Bag It** to reserve for your in-store trial:"
                 )
             else:
@@ -1849,6 +1855,7 @@ class ChatAssistantView(APIView):
         return Response({
             'reply': ai_reply,
             'products': serialized_products,
+            'total_count': total_matches,
             'filters': {
                 'category': filter_category,
                 'search': filter_search,
