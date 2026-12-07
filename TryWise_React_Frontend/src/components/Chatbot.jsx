@@ -143,7 +143,7 @@ export default function Chatbot({ addToCart, goProducts, onOpenLogin }) {
   const handleBagItFromChat = (product) => {
     if (!user) {
       if (onOpenLogin) {
-        onOpenLogin("customer");
+        onOpenLogin("login");
       }
       showToast("Please sign in to Bag It items for in-store trial.", "info");
       return;

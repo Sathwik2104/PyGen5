@@ -290,9 +290,9 @@ export default function StoreRequests({ onOpenLogin }) {
         </p>
         <button
           className="primary"
-          onClick={() => onOpenLogin && onOpenLogin("store_owner")}
+          onClick={() => onOpenLogin && onOpenLogin("login")}
         >
-          Sign In as Store Owner ↗
+          Sign In ↗
         </button>
       </main>
     );

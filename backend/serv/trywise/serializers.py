@@ -28,13 +28,12 @@ class RegisterSerializer(serializers.ModelSerializer):
         if attrs['password'] != attrs['confirm_password']:
             raise serializers.ValidationError({"password": "Passwords do not match."})
 
-        # Single Store Owner Restriction
+        # Customer-only Public Registration (Store Owner accounts cannot be publicly registered)
         role = attrs.get('role', UserRole.CUSTOMER)
-        if role == UserRole.STORE_OWNER:
-            if User.objects.filter(role=UserRole.STORE_OWNER).exists():
-                raise serializers.ValidationError({
-                    "role": "Store owner registration is closed. Only a single authorized store owner account is permitted."
-                })
+        if role != UserRole.CUSTOMER:
+            raise serializers.ValidationError({
+                "role": "Store owner registration is closed. Only a single authorized store owner account is permitted."
+            })
 
         # Email Domain DNS Check (bypass for standard test and mock domains)
         email = attrs.get('email', '').strip()

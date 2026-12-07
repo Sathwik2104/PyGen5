@@ -15,17 +15,24 @@ export default function LoginModal({ type, close, setLoginModal }) {
   const { login, register, setAuthData } = useAuth();
   const { showToast } = useToast();
 
-  // Active view: 'choose' | 'customer' | 'store' | 'register' | 'otp_register' | 'otp_login' | 'forgot_request' | 'forgot_reset'
-  const [currentView, setCurrentView] = useState(type || "choose");
+  const normalizeView = (t) => (t === "register" ? "register" : "login");
+
+  // Active view: 'login' | 'register' | 'otp_register' | 'otp_login' | 'forgot_request' | 'forgot_reset'
+  const [currentView, setCurrentView] = useState(normalizeView(type));
 
   const [formData, setFormData] = useState({
     fullName: "",
     email: "",
     password: "",
     confirmPassword: "",
-    role: type === "store" ? "store_owner" : "customer",
     phone: "",
   });
+
+  useEffect(() => {
+    setCurrentView(normalizeView(type));
+    setError(null);
+    setSuccessMsg(null);
+  }, [type]);
 
   // OTP state
   const [otp, setOtp] = useState("");
@@ -73,13 +80,11 @@ export default function LoginModal({ type, close, setLoginModal }) {
     }
   };
 
-  // Render Google Identity Services button for Customer views
+  // Render Google Identity Services button for unified Login & Customer Registration
   useEffect(() => {
-    const isCustomerView =
-      currentView === "customer" ||
-      (currentView === "register" && formData.role === "customer");
+    const isGoogleView = currentView === "login" || currentView === "register";
 
-    if (!isCustomerView) return;
+    if (!isGoogleView) return;
 
     let attempts = 0;
     const maxAttempts = 20;
@@ -133,7 +138,7 @@ export default function LoginModal({ type, close, setLoginModal }) {
 
       return () => clearInterval(interval);
     }
-  }, [currentView, formData.role, GOOGLE_CLIENT_ID]);
+  }, [currentView, GOOGLE_CLIENT_ID]);
 
   // Cooldown timer effect for OTP resend
   useEffect(() => {
@@ -154,42 +159,7 @@ export default function LoginModal({ type, close, setLoginModal }) {
     setError(null);
   };
 
-  // 1. Role Selection View
-  if (currentView === "choose") {
-    return (
-      <div className="back" onClick={close}>
-        <div className="modal" onClick={(e) => e.stopPropagation()}>
-          <button className="x" onClick={close}>
-            ×
-          </button>
-          <label>WELCOME TO TRYWISE</label>
-          <h2>Continue as</h2>
-
-          <button
-            className="primary full"
-            onClick={() => {
-              setFormData((prev) => ({ ...prev, role: "customer" }));
-              setCurrentView("customer");
-            }}
-          >
-            Customer
-          </button>
-
-          <button
-            className="secondary full"
-            onClick={() => {
-              setFormData((prev) => ({ ...prev, role: "store_owner" }));
-              setCurrentView("store");
-            }}
-          >
-            Store Owner
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  // 2. Submit Login or Registration
+  // Submit Login or Customer Registration
   const handleSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
@@ -203,7 +173,7 @@ export default function LoginModal({ type, close, setLoginModal }) {
           email: formData.email,
           password: formData.password,
           confirm_password: formData.confirmPassword,
-          role: formData.role,
+          role: "customer",
           phone_number: formData.phone,
         });
 
@@ -226,11 +196,12 @@ export default function LoginModal({ type, close, setLoginModal }) {
         });
 
         if (res.otp_required) {
-          // Store Owner 2FA required
+          // Store Owner 2FA required — automatically transition to Email PIN verification
           setTempToken(res.temp_token);
           setEmailHint(res.email_hint || formData.email);
           setResendCooldown(30);
-          setSuccessMsg(`Store owner sign-in requires 2FA. We sent an OTP to ${res.email_hint || formData.email}.`);
+          setOtp("");
+          setSuccessMsg(`Security verification required. We sent a 6-digit PIN to ${res.email_hint || formData.email}.`);
           setCurrentView("otp_login");
         } else {
           // Customer login successful
@@ -365,7 +336,7 @@ export default function LoginModal({ type, close, setLoginModal }) {
         confirm_password: confirmNewPassword,
       });
       alert("Password has been reset successfully! You can now sign in with your new password.");
-      setCurrentView("customer");
+      setCurrentView("login");
     } catch (err) {
       setError(err.message || "Failed to reset password.");
     } finally {
@@ -376,18 +347,14 @@ export default function LoginModal({ type, close, setLoginModal }) {
   // Titles for views
   const getHeaderInfo = () => {
     switch (currentView) {
-      case "customer":
-        return { label: "SIGN IN", title: "Customer Login" };
-      case "store":
-        return { label: "SIGN IN", title: "Store Owner Login" };
+      case "login":
+        return { label: "SIGN IN", title: "Sign In to TryWise" };
       case "register":
-        return formData.role === "store_owner"
-          ? { label: "STORE OWNER ONBOARDING", title: "Register Store Owner" }
-          : { label: "WELCOME", title: "Create Customer Account" };
+        return { label: "CREATE ACCOUNT", title: "Create Customer Account" };
       case "otp_register":
         return { label: "EMAIL VERIFICATION", title: "Verify Your Email" };
       case "otp_login":
-        return { label: "STORE OWNER 2FA", title: "Two-Factor Verification" };
+        return { label: "TWO-FACTOR VERIFICATION", title: "Enter Security PIN" };
       case "forgot_request":
         return { label: "ACCOUNT RECOVERY", title: "Forgot Password" };
       case "forgot_reset":
@@ -502,7 +469,11 @@ export default function LoginModal({ type, close, setLoginModal }) {
               </button>
               <button
                 type="button"
-                onClick={() => setCurrentView("store")}
+                onClick={() => {
+                  setError(null);
+                  setSuccessMsg(null);
+                  setCurrentView("login");
+                }}
                 className="modal-back-btn"
               >
                 Back to Sign In
@@ -552,11 +523,11 @@ export default function LoginModal({ type, close, setLoginModal }) {
                 type="button"
                 onClick={() => {
                   setError(null);
-                  setCurrentView("customer");
+                  setCurrentView("login");
                 }}
                 className="modal-action-link"
               >
-                ← Back to Login
+                ← Back to Sign In
               </button>
             </div>
           </form>
@@ -666,8 +637,8 @@ export default function LoginModal({ type, close, setLoginModal }) {
           </form>
         )}
 
-        {/* VIEW: STANDARD LOGIN OR REGISTRATION */}
-        {(currentView === "customer" || currentView === "store" || currentView === "register") && (
+        {/* VIEW: UNIFIED SIGN IN OR CUSTOMER-ONLY SIGN UP */}
+        {(currentView === "login" || currentView === "register") && (
           <form onSubmit={handleSubmit}>
             {/* NAME FIELD FOR REGISTER */}
             {currentView === "register" && (
@@ -679,26 +650,6 @@ export default function LoginModal({ type, close, setLoginModal }) {
                 onChange={handleChange}
                 required
               />
-            )}
-
-            {/* ROLE SELECTOR TABS FOR REGISTER */}
-            {currentView === "register" && (
-              <div className="auth-role-tabs">
-                <button
-                  type="button"
-                  className={`auth-role-tab ${formData.role === "customer" ? "active" : ""}`}
-                  onClick={() => setFormData((prev) => ({ ...prev, role: "customer" }))}
-                >
-                  Customer Account
-                </button>
-                <button
-                  type="button"
-                  className={`auth-role-tab ${formData.role === "store_owner" ? "active-store" : ""}`}
-                  onClick={() => setFormData((prev) => ({ ...prev, role: "store_owner" }))}
-                >
-                  Store Owner Account
-                </button>
-              </div>
             )}
 
             {/* PHONE NUMBER (OPTIONAL) FOR REGISTER */}
@@ -816,15 +767,13 @@ export default function LoginModal({ type, close, setLoginModal }) {
                 ? "Processing..."
                 : currentView === "register"
                 ? "Send Verification Code ↗"
-                : currentView === "store"
-                ? "Sign In (Store Owner 2FA) ↗"
                 : "Sign In"}
             </button>
           </form>
         )}
 
-        {/* GOOGLE SIGN IN (FOR CUSTOMERS ONLY) */}
-        {(currentView === "customer" || (currentView === "register" && formData.role === "customer")) && (
+        {/* GOOGLE SIGN IN (UNIFIED SIGN IN & CUSTOMER SIGN UP) */}
+        {(currentView === "login" || currentView === "register") && (
           <div className="google-auth-section">
             <div className="auth-divider">
               <span>OR</span>
@@ -834,7 +783,7 @@ export default function LoginModal({ type, close, setLoginModal }) {
         )}
 
         {/* BOTTOM SWITCH LINKS */}
-        {(currentView === "customer" || currentView === "store" || currentView === "register") && (
+        {(currentView === "login" || currentView === "register") && (
           <small className="modal-switch-text">
             {currentView === "register" ? (
               <span>
@@ -842,53 +791,30 @@ export default function LoginModal({ type, close, setLoginModal }) {
                 <button
                   type="button"
                   className="modal-inline-link"
-                  onClick={() => setCurrentView(formData.role === "store_owner" ? "store" : "customer")}
+                  onClick={() => {
+                    setError(null);
+                    setSuccessMsg(null);
+                    setCurrentView("login");
+                  }}
                 >
-                  Log In
+                  Sign In
                 </button>
               </span>
             ) : (
-              <div className="modal-nav-row">
-                <span>
-                  Don't have an account?{" "}
-                  <button
-                    type="button"
-                    className="modal-inline-link"
-                    onClick={() => {
-                      setFormData((prev) => ({
-                        ...prev,
-                        role: currentView === "store" ? "store_owner" : "customer",
-                      }));
-                      setCurrentView("register");
-                    }}
-                  >
-                    Register
-                  </button>
-                </span>
-                {currentView === "customer" ? (
-                  <button
-                    type="button"
-                    className="modal-action-link"
-                    onClick={() => {
-                      setFormData((prev) => ({ ...prev, role: "store_owner" }));
-                      setCurrentView("store");
-                    }}
-                  >
-                    Store Owner? ↗
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="modal-action-link"
-                    onClick={() => {
-                      setFormData((prev) => ({ ...prev, role: "customer" }));
-                      setCurrentView("customer");
-                    }}
-                  >
-                    Customer Sign In ↗
-                  </button>
-                )}
-              </div>
+              <span>
+                Don&apos;t have an account?{" "}
+                <button
+                  type="button"
+                  className="modal-inline-link"
+                  onClick={() => {
+                    setError(null);
+                    setSuccessMsg(null);
+                    setCurrentView("register");
+                  }}
+                >
+                  Sign Up
+                </button>
+              </span>
             )}
           </small>
         )}

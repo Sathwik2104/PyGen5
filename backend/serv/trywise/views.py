@@ -579,7 +579,7 @@ class GoogleLoginView(APIView):
             # If user is a store owner, require standard 2FA login for security
             if user.role == UserRole.STORE_OWNER:
                 return Response(
-                    {'detail': 'This email is registered to a Store Owner account. Please sign in via the Store Owner portal.'},
+                    {'detail': 'Store owner accounts cannot use Google Sign-In. Please sign in with your email and password to complete 2FA verification.'},
                     status=status.HTTP_403_FORBIDDEN
                 )
         else:

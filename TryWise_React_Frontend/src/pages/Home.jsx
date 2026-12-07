@@ -202,7 +202,7 @@ export default function Home({
               {/* Back Card Stack Layer */}
               <div
                 className="fashion-back-card"
-                onClick={() => setLoginModal("customer")}
+                onClick={() => setLoginModal("login")}
                 style={{ opacity: 0.85 }}
                 title="Sign in to explore curation"
               >
@@ -230,7 +230,7 @@ export default function Home({
               {/* Front Main Card */}
               <div
                 className="fashion"
-                onClick={() => setLoginModal("customer")}
+                onClick={() => setLoginModal("login")}
                 title="Sign in to personalize your TryWise Edit"
               >
                 <div className="fashion-header">
@@ -250,10 +250,10 @@ export default function Home({
                       className="primary"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setLoginModal("customer");
+                        setLoginModal("login");
                       }}
                     >
-                      Sign In as Customer ↗
+                      Sign In ↗
                     </button>
                     <button
                       className="secondary"
@@ -270,7 +270,7 @@ export default function Home({
 
               <div
                 className="float"
-                onClick={() => setLoginModal("customer")}
+                onClick={() => setLoginModal("login")}
                 style={{ cursor: "pointer" }}
                 title="Sign in to unlock personalized suggestions"
               >
