@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useAuth } from "../context/AuthContext.jsx";
 
 export default function Header({
@@ -13,6 +13,31 @@ export default function Header({
 }) {
   const { user, logout } = useAuth();
   const isStoreOwner = user?.role === "store_owner";
+
+  // Trigger attention animation on Bag It button whenever items are added
+  const [bagPulse, setBagPulse] = useState(false);
+  const prevCartCountRef = useRef(cartCount);
+
+  useEffect(() => {
+    if (!user || isStoreOwner) {
+      prevCartCountRef.current = 0;
+      setBagPulse(false);
+      return;
+    }
+
+    if (cartCount > prevCartCountRef.current) {
+      setBagPulse(false);
+      const raf = requestAnimationFrame(() => setBagPulse(true));
+      const timer = setTimeout(() => setBagPulse(false), 800);
+      prevCartCountRef.current = cartCount;
+      return () => {
+        cancelAnimationFrame(raf);
+        clearTimeout(timer);
+      };
+    }
+
+    prevCartCountRef.current = cartCount;
+  }, [cartCount, user, isStoreOwner]);
 
   const handleLogout = () => {
     logout();
@@ -69,9 +94,13 @@ export default function Header({
           </>
         )}
 
-        {/* CUSTOMER: BAG IT BADGE (ONLY FOR CUSTOMERS) */}
+        {/* CUSTOMER: BAG IT BADGE WITH ATTENTION PULSE ANIMATION */}
         {!isStoreOwner && user && (
-          <button className="pill" onClick={() => setPage("cart")}>
+          <button
+            className={`pill pill-bag ${bagPulse ? "bag-pulse-active" : ""}`}
+            onClick={() => setPage("cart")}
+            title="View your Bag It & Trial Requests"
+          >
             Bag It <i>{cartCount}</i>
           </button>
         )}

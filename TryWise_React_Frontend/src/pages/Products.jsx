@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useToast } from "../context/ToastContext.jsx";
 import { fetchProducts, updateProductStock, deleteProduct } from "../services/api.js";
@@ -17,7 +17,9 @@ import { recordProductVisit } from "../services/recentHistory.js";
 export default function Products({
   category,
   setCategory,
+  cart = [],
   addToCart,
+  updateCartQty,
   onOpenAddProduct,
   onOpenLogin,
   searchQuery: externalSearchQuery = "",
@@ -32,7 +34,60 @@ export default function Products({
 
   const [selectedSizes, setSelectedSizes] = useState({});
   const [addedProductId, setAddedProductId] = useState(null);
+  // Expand from 1200px (3 cols) to 1460px (4 cols) when store catalog has > 9 items,
+  // and latch it so clicking categories or live-typing search never shrinks/jumps the layout.
+  const [isExpandedLayout, setIsExpandedLayout] = useState(false);
+  const catalogSizeCheckedRef = useRef(false);
   const { showToast } = useToast();
+
+  // Handle adding/incrementing/decrementing item in Bag It per product + size
+  const handleProductBagStep = (product, size, delta) => {
+    const stockForSize = product[`size_${size.toLowerCase()}`] || 0;
+    const itemPayload = {
+      productId: product.id,
+      name: product.name,
+      category: product.category,
+      price: Number(product.price),
+      image: product.image,
+      size,
+      availableStock: stockForSize,
+    };
+
+    if (delta > 0) {
+      recordProductVisit(product, user?.id || user?.email);
+    }
+
+    const res = updateCartQty
+      ? updateCartQty(itemPayload, delta)
+      : addToCart
+      ? addToCart(itemPayload)
+      : { ok: false };
+
+    if (!res || !res.ok) {
+      if (res?.reason === "stock") {
+        showToast(`Only ${stockForSize} available in stock for Size ${size}.`, "error");
+      }
+      return;
+    }
+
+    const pulseKey = `${product.id}_${size}`;
+    if (delta > 0) {
+      setAddedProductId(pulseKey);
+      showToast(
+        res.qty === 1
+          ? `Added ${product.name} (Size ${size}) to your Bag It!`
+          : `Updated ${product.name} (Size ${size}) to ${res.qty} in Bag It.`,
+        "success"
+      );
+      setTimeout(() => {
+        setAddedProductId((prev) => (prev === pulseKey ? null : prev));
+      }, 900);
+    } else if (res.qty === 0) {
+      showToast(`Removed ${product.name} (Size ${size}) from Bag It.`, "info");
+    } else {
+      showToast(`Updated ${product.name} (Size ${size}) to ${res.qty} in Bag It.`, "info");
+    }
+  };
 
   // Image modal state
   const [previewImage, setPreviewImage] = useState(null);
@@ -66,6 +121,22 @@ export default function Products({
       setError(null);
       const data = await fetchProducts(cat, search);
       setProducts(data);
+
+      if (cat === "All" && !search) {
+        catalogSizeCheckedRef.current = true;
+        setIsExpandedLayout(data.length > 9);
+      } else if (data.length > 9) {
+        setIsExpandedLayout(true);
+      } else if (!catalogSizeCheckedRef.current) {
+        catalogSizeCheckedRef.current = true;
+        fetchProducts("All", "")
+          .then((allData) => {
+            if (Array.isArray(allData) && allData.length > 9) {
+              setIsExpandedLayout(true);
+            }
+          })
+          .catch(() => {});
+      }
 
       // Initialize default selected size for each product (pick first available in-stock size)
       const initialSizes = {};
@@ -161,7 +232,21 @@ export default function Products({
 
     try {
       await deleteProduct(productId, tokens?.access);
-      setProducts((prev) => prev.filter((p) => p.id !== productId));
+      const nextProducts = products.filter((p) => p.id !== productId);
+      setProducts(nextProducts);
+
+      // Re-evaluate catalog layout threshold immediately after product deletion
+      if (activeCategory === "All" && !searchQuery) {
+        setIsExpandedLayout(nextProducts.length > 9);
+      } else {
+        fetchProducts("All", "")
+          .then((allData) => {
+            if (Array.isArray(allData)) {
+              setIsExpandedLayout(allData.length > 9);
+            }
+          })
+          .catch(() => {});
+      }
     } catch (err) {
       alert(err.message || "Failed to delete product.");
     }
@@ -212,7 +297,15 @@ export default function Products({
   }
 
   return (
-    <main className="page" style={{ maxWidth: "1200px", margin: "0 auto", padding: "40px 6vw" }}>
+    <main
+      className="page products-page-shell"
+      style={{
+        maxWidth: isExpandedLayout ? "1460px" : "1200px",
+        margin: "0 auto",
+        padding: isExpandedLayout ? "40px 4vw" : "40px 6vw",
+        transition: "max-width 0.25s ease",
+      }}
+    >
       <div className="products-header">
         <div>
           <label>TRYWISE COLLECTION</label>
@@ -326,11 +419,16 @@ export default function Products({
         </div>
       )}
 
-      {/* PRODUCT GRID */}
-      <div className="grid">
+      {/* ADAPTIVE PRODUCT GRID: 3 cols (1200px) when catalog <= 9, latched 4 cols (1460px) when > 9 */}
+      <div className={`grid ${isExpandedLayout ? "grid-4" : "grid-3"}`}>
         {products.map((product) => {
           const currentSize = selectedSizes[product.id] || "S";
           const stockInfo = getStockInfo(product, currentSize);
+          const maxStockForSize = product[`size_${currentSize.toLowerCase()}`] || 0;
+          const baggedForProduct = cart.filter((c) => c.productId === product.id);
+          const inBagItem = baggedForProduct.find((c) => c.size === currentSize);
+          const qtyInBag = inBagItem ? inBagItem.quantity : 0;
+          const pulseKey = `${product.id}_${currentSize}`;
 
           return (
             <article className="product-card" key={product.id}>
@@ -442,24 +540,42 @@ export default function Products({
                     </div>
                   </div>
                 ) : (
-                  /* CUSTOMER CONTROLS (SIZE SELECTOR & URGENCY STOCK BADGES) */
+                  /* CUSTOMER CONTROLS (SIZE SELECTOR, URGENCY STOCK BADGES & INLINE BAG STEPPER) */
                   <div className="size-selector-wrap">
-                    <span className="size-selector-label">Select Size:</span>
+                    <div className="size-selector-header">
+                      <span className="size-selector-label">Select Size:</span>
+                      {baggedForProduct.length > 0 && (
+                        <span className="size-inbag-summary" title="Sizes currently in your Bag It">
+                          In Bag: {baggedForProduct.map((b) => `${b.size}×${b.quantity}`).join(", ")}
+                        </span>
+                      )}
+                    </div>
                     <div className="size-btn-group">
                       {["S", "M", "L", "XL"].map((size) => {
                         const count = product[`size_${size.toLowerCase()}`] || 0;
                         const isOut = count === 0;
                         const isSelected = currentSize === size;
+                        const baggedSizeItem = baggedForProduct.find((b) => b.size === size);
+                        const baggedSizeQty = baggedSizeItem ? baggedSizeItem.quantity : 0;
 
                         return (
                           <button
                             key={size}
                             onClick={() => !isOut && handleSelectSize(product, size)}
                             disabled={isOut}
-                            title={isOut ? `Size ${size} Out of Stock` : `Select Size ${size}`}
-                            className={`size-picker-btn ${isSelected ? "active" : ""}`}
+                            title={
+                              isOut
+                                ? `Size ${size} Out of Stock`
+                                : baggedSizeQty > 0
+                                ? `Size ${size} (${baggedSizeQty} in Bag)`
+                                : `Select Size ${size}`
+                            }
+                            className={`size-picker-btn ${isSelected ? "active" : ""} ${baggedSizeQty > 0 ? "has-in-bag" : ""}`}
                           >
-                            {size}
+                            <span>{size}</span>
+                            {baggedSizeQty > 0 && (
+                              <span className="size-bag-dot">{baggedSizeQty}</span>
+                            )}
                           </button>
                         );
                       })}
@@ -484,34 +600,45 @@ export default function Products({
                       )}
                     </div>
 
-                    {/* + BAG IT BUTTON */}
-                    <button
-                      onClick={() => {
-                        recordProductVisit(product, user?.id || user?.email);
-                        addToCart({
-                          productId: product.id,
-                          name: product.name,
-                          category: product.category,
-                          price: Number(product.price),
-                          image: product.image,
-                          size: currentSize,
-                          availableStock: product[`size_${currentSize.toLowerCase()}`] || 0,
-                        });
-                        setAddedProductId(product.id);
-                        showToast(`Added ${product.name} (Size ${currentSize}) to your Bag It!`, "success");
-                        setTimeout(() => {
-                          setAddedProductId((prev) => (prev === product.id ? null : prev));
-                        }, 1500);
-                      }}
-                      disabled={!stockInfo.isAvailable}
-                      className={`btn-bag-it ${addedProductId === product.id ? "is-added" : ""}`}
-                    >
-                      {addedProductId === product.id
-                        ? "✓ Added to Bag!"
-                        : stockInfo.isAvailable
-                        ? `+ Bag It (Size ${currentSize})`
-                        : "Sold Out"}
-                    </button>
+                    {/* + BAG IT BUTTON OR INLINE QUANTITY STEPPER */}
+                    {qtyInBag > 0 ? (
+                      <div className={`product-bag-stepper ${addedProductId === pulseKey ? "is-pulsed" : ""}`}>
+                        <button
+                          type="button"
+                          className="product-bag-step-btn"
+                          onClick={() => handleProductBagStep(product, currentSize, -1)}
+                          title={qtyInBag === 1 ? `Remove Size ${currentSize} from Bag` : "Decrease quantity"}
+                        >
+                          −
+                        </button>
+                        <span className="product-bag-step-label">
+                          ✓ {qtyInBag} in Bag (Size {currentSize})
+                        </span>
+                        <button
+                          type="button"
+                          className="product-bag-step-btn"
+                          onClick={() => handleProductBagStep(product, currentSize, 1)}
+                          disabled={qtyInBag >= maxStockForSize}
+                          title={
+                            qtyInBag >= maxStockForSize
+                              ? `Max ${maxStockForSize} available in Size ${currentSize}`
+                              : "Increase quantity"
+                          }
+                        >
+                          +
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        onClick={() => handleProductBagStep(product, currentSize, 1)}
+                        disabled={!stockInfo.isAvailable}
+                        className="btn-bag-it"
+                      >
+                        {stockInfo.isAvailable
+                          ? `+ Bag It (Size ${currentSize})`
+                          : "Sold Out"}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

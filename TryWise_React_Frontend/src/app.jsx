@@ -11,7 +11,7 @@ import Products from "./pages/Products.jsx";
 import Cart from "./pages/Cart.jsx";
 import StoreRequests from "./pages/StoreRequests.jsx";
 import Info from "./pages/Info.jsx";
-import { fetchOrders, fetchCart, addToCloudCart } from "./services/api.js";
+import { fetchOrders, fetchCart, addToCloudCart, removeFromCloudCart } from "./services/api.js";
 import "./style.css";
 
 function MainContent() {
@@ -97,42 +97,66 @@ function MainContent() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  // Add item to cart with selected size
-  const addToCart = (item) => {
+  // Unified cart quantity adjuster (supports +1 / -1 per productId + size with stock check & cloud sync)
+  const updateCartQty = (item, delta = 1) => {
     if (!user) {
       setLoginModal("login");
-      return;
+      return { ok: false, qty: 0, reason: "auth" };
     }
 
-    setCart((currentCart) => {
-      // Check if product with SAME id AND size already exists in bag
-      const existingIndex = currentCart.findIndex(
+    const existing = cart.find(
+      (ci) => ci.productId === item.productId && ci.size === item.size
+    );
+    const currentQty = existing ? existing.quantity : 0;
+    const nextQty = currentQty + delta;
+
+    if (delta > 0 && item.availableStock && nextQty > item.availableStock) {
+      return { ok: false, qty: currentQty, reason: "stock" };
+    }
+
+    if (nextQty <= 0) {
+      setCart((prevCart) =>
+        prevCart.filter(
+          (ci) => !(ci.productId === item.productId && ci.size === item.size)
+        )
+      );
+      if (tokens?.access) {
+        removeFromCloudCart(item.productId, item.size, tokens.access).catch((err) =>
+          console.warn("Failed to remove item from cloud cart:", err)
+        );
+      }
+      return { ok: true, qty: 0 };
+    }
+
+    setCart((prevCart) => {
+      const idx = prevCart.findIndex(
         (ci) => ci.productId === item.productId && ci.size === item.size
       );
-
-      if (existingIndex > -1) {
-        const nextCart = [...currentCart];
-        const existing = nextCart[existingIndex];
-        const newQty = existing.quantity + 1;
-
-        if (item.availableStock && newQty > item.availableStock) {
-          alert(`Only ${item.availableStock} available in stock for Size ${item.size}.`);
-          return currentCart;
-        }
-
-        nextCart[existingIndex] = { ...existing, quantity: newQty };
+      if (idx > -1) {
+        const nextCart = [...prevCart];
+        nextCart[idx] = { ...nextCart[idx], quantity: nextQty };
         return nextCart;
       }
-
-      return [...currentCart, { ...item, quantity: 1 }];
+      return [...prevCart, { ...item, quantity: nextQty }];
     });
 
-    // Approach A: Save to cloud cart so items are preserved across other devices
     if (tokens?.access) {
-      addToCloudCart(item, tokens.access).catch((err) =>
-        console.warn("Failed to sync item to cloud cart:", err)
-      );
+      addToCloudCart(
+        { productId: item.productId, size: item.size, quantity: delta },
+        tokens.access
+      ).catch((err) => console.warn("Failed to sync item to cloud cart:", err));
     }
+
+    return { ok: true, qty: nextQty };
+  };
+
+  // Add item to cart with selected size (+1)
+  const addToCart = (item) => {
+    const res = updateCartQty(item, 1);
+    if (!res.ok && res.reason === "stock") {
+      alert(`Only ${item.availableStock} available in stock for Size ${item.size}.`);
+    }
+    return res;
   };
 
   return (
@@ -166,7 +190,9 @@ function MainContent() {
           setCategory={setCategory}
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
+          cart={cart}
           addToCart={addToCart}
+          updateCartQty={updateCartQty}
           onOpenAddProduct={() => setAddProductModal(true)}
           onOpenLogin={setLoginModal}
         />
