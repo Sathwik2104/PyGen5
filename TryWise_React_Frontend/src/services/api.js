@@ -233,7 +233,7 @@ export async function fetchUserProfile(token) {
  * @param {number|null} maxPrice
  * @param {number|null} minPrice
  */
-export async function fetchProducts(category = "All", search = "", maxPrice = null, minPrice = null) {
+export async function fetchProducts(category = "All", search = "", maxPrice = null, minPrice = null, sort = "") {
   const cleanCat = category ? category.trim() : "All";
   const params = new URLSearchParams();
 
@@ -243,11 +243,14 @@ export async function fetchProducts(category = "All", search = "", maxPrice = nu
   if (search && search.trim()) {
     params.append("search", search.trim());
   }
-  if (maxPrice !== null && maxPrice !== undefined && !isNaN(maxPrice)) {
+  if (maxPrice !== null && maxPrice !== undefined && maxPrice !== "" && !isNaN(maxPrice)) {
     params.append("max_price", maxPrice);
   }
-  if (minPrice !== null && minPrice !== undefined && !isNaN(minPrice)) {
+  if (minPrice !== null && minPrice !== undefined && minPrice !== "" && !isNaN(minPrice)) {
     params.append("min_price", minPrice);
+  }
+  if (sort && sort.trim() && sort !== "newest") {
+    params.append("sort", sort.trim());
   }
 
   const queryString = params.toString();

@@ -40,14 +40,14 @@ Imagine walking into a boutique on a crowded weekend. Instead of digging through
 
 ## 🌟 Key Features
 
-### 1. Smart Search, Adaptive Grid, Cloud "Bag It" Cart & Hybrid Trial Requests
-- **Dynamic Search & Adaptive Layout:** Real-time debounced search across product titles and categories, with low-stock urgency badges (`< 5 left in stock`) and an adaptive catalog grid (`1200px` / `3` columns when the store catalog has ≤ 9 items, expanding and latching to `1460px` / `4` per row once > 9 items so switching tabs or typing in search never shifts the toolbar, and updating immediately when products are added or deleted).
-- **Multi-Size Inline Bag Controls:** Size buttons display bagged counts per size (e.g. `M×1, S×1`), and the `+ Bag It` button transforms into an inline `[ − | N in Bag | + ]` stepper synchronized with the cloud—paired with a visual pulse on the header `Bag It` pill and centered below-header toast confirmations.
+### 1. Smart Search, Sort & Filters, Cloud "Bag It" Cart & Amazon-Style Trial Requests
+- **Search, Sort & Dynamic Price Filters:** Real-time debounced search across product titles and categories, sort options (`Newest`, `Price: Low → High`, `Price: High → Low`, `Name: A → Z`, `Name: Z → A`), and **catalog-aware dynamic price brackets** (auto-computed from live store prices + custom `Min/Max ₹` inputs) inside an adaptive catalog grid (`1200px` / `3` cols when ≤ 9 items, latching to `1460px` / `4` per row when > 9 items).
+- **Multi-Size Inline Bag Controls & Clear Bag:** Size buttons display bagged counts per size (e.g. `M×1, S×1`), `+ Bag It` transforms into an inline `[ − | N in Bag | + ]` stepper synchronized with the cloud, and Active Bag includes a 1-click **`Clear Bag`** button—paired with a `Bag It` header pulse and centered below-header toast confirmations.
 - **Cross-Device Cloud Cart Persistence (`/api/cart/`):** Items added to **Bag It** are saved to your account in the cloud (`CustomerCartItem`), so you can build a bag on your laptop at home and view it seamlessly on your smartphone when arriving at the store.
-- **Customer Hybrid Requests Tab ("My Trial Requests"):**
+- **Trial Requests ("My Trial Requests"):**
   - Filter requests cleanly across **All**, **Active Trials**, **Completed**, and **Cancelled**.
-  - Track live fitting room readiness (`Accepted`, `✨ Ready to Try On!`) with reservation hold countdowns and store hours.
-  - View detailed purchase receipts on completed orders showing exact item-by-item outcomes (`✓ Purchased`, `⟲ Not Purchased (Returned to Store)`, or partial splits like `✓ Bought 3 of 5 • ⟲ Returned 2`) alongside `Original Bag Value` vs `Final Paid in Store`.
+  - View clickable product thumbnails, product titles with **`View Product ↗`** links back to the live catalog, and stock-aware **`Bag Again`** buttons on completed or expired orders.
+  - Track live fitting room readiness (`Accepted`, `✨ Ready to Try On!`) with reservation hold countdowns and store hours, plus item-by-item purchase/return breakdowns (`✓ Purchased`, `⟲ Returned to Store`, `✓ Bought 3 of 5 • ⟲ Returned 2`) and `Final Paid`.
 
 ### 2. Smart Shopping & Store FAQ Assistant (Groq Cloud AI)
 - **Customer-Only Access:** Exclusively available to logged-in customers; cleanly hidden for guests and store staff.

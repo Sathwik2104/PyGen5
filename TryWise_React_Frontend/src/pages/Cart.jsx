@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext.jsx";
-import { createOrder, fetchOrders, addToCloudCart, removeFromCloudCart } from "../services/api.js";
+import { useToast } from "../context/ToastContext.jsx";
+import { createOrder, fetchOrders, addToCloudCart, removeFromCloudCart, clearCloudCart } from "../services/api.js";
 import ImageModal from "../components/ImageModal.jsx";
 
 /**
@@ -30,8 +31,9 @@ const getTrialTimeframeLabel = (ord) => {
   return "trial";
 };
 
-export default function Cart({ cart, setCart, setPage, goProducts, onOpenLogin }) {
+export default function Cart({ cart, setCart, addToCart, updateCartQty, setPage, goProducts, onOpenLogin }) {
   const { user, tokens } = useAuth();
+  const { showToast } = useToast();
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -92,6 +94,56 @@ export default function Cart({ cart, setCart, setPage, goProducts, onOpenLogin }
       removeFromCloudCart(item.productId, item.size, tokens.access).catch(console.warn);
     }
     setCart((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  // Clear entire bag (local + cloud)
+  const handleClearBag = () => {
+    if (!cart.length) return;
+    if (!window.confirm("Remove all items from your Bag It?")) return;
+    setCart([]);
+    if (tokens?.access) {
+      clearCloudCart(tokens.access).catch(console.warn);
+    }
+    showToast("Your Bag It has been cleared.", "info");
+  };
+
+  // Re-add item from a past trial request back into Active Bag
+  const handleBagAgain = (it) => {
+    if (!it.product) {
+      showToast("This piece is no longer in the store catalog.", "error");
+      return;
+    }
+
+    const stock = Number(it.available_stock ?? 0);
+    if (stock <= 0) {
+      showToast(`Size ${it.size} is currently out of stock. Tap 'View Product' to check other sizes.`, "error");
+      return;
+    }
+
+    const payload = {
+      productId: it.product,
+      name: it.product_name || "Piece",
+      category: it.product_category || "All",
+      price: Number(it.current_price ?? it.price ?? 0),
+      image: it.product_image || null,
+      size: it.size,
+      availableStock: stock,
+    };
+
+    const res = updateCartQty
+      ? updateCartQty(payload, 1)
+      : addToCart
+      ? addToCart(payload)
+      : { ok: false };
+
+    if (!res || !res.ok) {
+      if (res?.reason === "stock") {
+        showToast(`Only ${stock} available in stock for Size ${it.size}.`, "error");
+      }
+      return;
+    }
+
+    showToast(`Added ${payload.name} (Size ${it.size}) back to your Bag It!`, "success");
   };
 
   // Submit Bag It request to Django backend
@@ -341,13 +393,26 @@ export default function Cart({ cart, setCart, setPage, goProducts, onOpenLogin }
                   </strong>
                 </div>
 
-                <button
-                  className="primary full"
-                  onClick={handleSubmitOrder}
-                  disabled={loading}
-                >
-                  {loading ? "Submitting Bag It Request..." : "Send Bag It Request ↗"}
-                </button>
+                <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
+                  <button
+                    className="primary"
+                    style={{ flex: "1 1 220px" }}
+                    onClick={handleSubmitOrder}
+                    disabled={loading}
+                  >
+                    {loading ? "Submitting Bag It Request..." : "Send Bag It Request ↗"}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={handleClearBag}
+                    disabled={loading}
+                    style={{ padding: "12px 18px", borderRadius: "25px" }}
+                    title="Empty all items from your Bag It"
+                  >
+                    🗑 Clear Bag
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -450,112 +515,109 @@ export default function Cart({ cart, setCart, setPage, goProducts, onOpenLogin }
                       return (
                         <div
                           key={ord.id}
-                          style={{
-                            background: isReady ? "#f0fdf4" : "var(--white)",
-                            border: isReady ? "1.5px solid #86efac" : "1px solid var(--line)",
-                            borderRadius: "14px",
-                            padding: "20px",
-                            boxShadow: "0 4px 14px rgba(0,0,0,0.03)",
-                          }}
+                          className={`amazon-order-card ${isReady ? "is-ready" : ""}`}
                         >
-                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "10px", marginBottom: "12px" }}>
-                            <div>
-                              <strong style={{ fontSize: "16px" }}>Request #{ord.id}</strong>
-                              <span style={{ fontSize: "13px", color: "var(--muted)", marginLeft: "10px" }}>
-                                {new Date(ord.created_at).toLocaleDateString()}
-                              </span>
+                          {/* AMAZON-STYLE ORDER METADATA HEADER STRIP */}
+                          <div className="amazon-order-header">
+                            <div className="amazon-order-meta-grid">
+                              <div>
+                                <span className="amazon-meta-label">REQUEST PLACED</span>
+                                <strong className="amazon-meta-value">
+                                  {new Date(ord.created_at).toLocaleDateString()}
+                                </strong>
+                              </div>
+                              <div>
+                                <span className="amazon-meta-label">
+                                  {isCompleted ? "FINAL PAID" : isCancelled ? "CHARGED" : "EST. BAG VALUE"}
+                                </span>
+                                <strong className="amazon-meta-value">
+                                  {isCompleted ? (
+                                    <>
+                                      {finalPaid !== originalTotal && (
+                                        <span style={{ textDecoration: "line-through", color: "var(--muted)", fontWeight: 500, marginRight: "6px" }}>
+                                          ₹{originalTotal.toLocaleString("en-IN")}
+                                        </span>
+                                      )}
+                                      <span style={{ color: "#15803d" }}>₹{finalPaid.toLocaleString("en-IN")}</span>
+                                    </>
+                                  ) : isCancelled ? (
+                                    "₹0"
+                                  ) : (
+                                    `₹${originalTotal.toLocaleString("en-IN")}`
+                                  )}
+                                </strong>
+                              </div>
+                              <div>
+                                <span className="amazon-meta-label">REQUEST ID</span>
+                                <strong className="amazon-meta-value">#{ord.id}</strong>
+                              </div>
                             </div>
 
                             <span
-                              style={{
-                                padding: "4px 12px",
-                                borderRadius: "20px",
-                                fontSize: "12px",
-                                fontWeight: "700",
-                                background:
-                                  ord.status === "Ready for Pickup"
-                                    ? "#dcfce7"
-                                    : ord.status === "Accepted"
-                                      ? "#ede9fe"
-                                      : ord.status === "Completed"
-                                        ? "#e0f2fe"
-                                        : ord.status === "Cancelled"
-                                          ? "#fee2e2"
-                                          : "#fef3c7",
-                                color:
-                                  ord.status === "Ready for Pickup"
-                                    ? "#15803d"
-                                    : ord.status === "Accepted"
-                                      ? "#6d28d9"
-                                      : ord.status === "Completed"
-                                        ? "#0369a1"
-                                        : ord.status === "Cancelled"
-                                          ? "#b91c1c"
-                                          : "#b45309",
-                              }}
+                              className={`amazon-status-pill status-${ord.status.replace(/\s+/g, "-")}`}
                             >
                               {ord.status === "Ready for Pickup" ? "✨ Ready to Try On!" : ord.status}
                             </span>
                           </div>
 
-                          {/* READY NOTIFICATION BANNER WITH STORE TIMING */}
-                          {isReady && ord.expires_at && (
-                            <div
-                              style={{
-                                background: ord.is_deadline_updated ? "#f0fdf4" : "#ffffff",
-                                border: ord.is_deadline_updated ? "1.5px solid #22c55e" : "1px dashed #22c55e",
-                                borderRadius: "10px",
-                                padding: "12px 14px",
-                                margin: "10px 0 14px",
-                                fontSize: "13px",
-                                color: "#166534",
-                                lineHeight: "1.5",
-                              }}
-                            >
-                              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "6px", marginBottom: "4px" }}>
-                                <strong>🎉 Your pieces are waiting in the fitting room!</strong>
-                                {ord.is_deadline_updated && (
-                                  <span
-                                    style={{
-                                      background: "#dcfce7",
-                                      color: "#15803d",
-                                      fontSize: "11px",
-                                      fontWeight: "700",
-                                      padding: "2px 8px",
-                                      borderRadius: "12px",
-                                      border: "1px solid #bbf7d0",
-                                    }}
-                                  >
-                                    ⏱️ Reservation Updated
-                                  </span>
-                                )}
+                          <div className="amazon-order-body">
+                            {/* READY NOTIFICATION BANNER WITH STORE TIMING */}
+                            {isReady && ord.expires_at && (
+                              <div
+                                style={{
+                                  background: ord.is_deadline_updated ? "#f0fdf4" : "#ffffff",
+                                  border: ord.is_deadline_updated ? "1.5px solid #22c55e" : "1px dashed #22c55e",
+                                  borderRadius: "10px",
+                                  padding: "12px 14px",
+                                  margin: "0 0 14px",
+                                  fontSize: "13px",
+                                  color: "#166534",
+                                  lineHeight: "1.5",
+                                }}
+                              >
+                                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "6px", marginBottom: "4px" }}>
+                                  <strong>🎉 Your pieces are waiting in the fitting room!</strong>
+                                  {ord.is_deadline_updated && (
+                                    <span
+                                      style={{
+                                        background: "#dcfce7",
+                                        color: "#15803d",
+                                        fontSize: "11px",
+                                        fontWeight: "700",
+                                        padding: "2px 8px",
+                                        borderRadius: "12px",
+                                        border: "1px solid #bbf7d0",
+                                      }}
+                                    >
+                                      ⏱️ Reservation Updated
+                                    </span>
+                                  )}
+                                </div>
+                                ⏰ <strong>Hold Deadline:</strong> Reserved for {getTrialTimeframeLabel(ord)} (Valid until {new Date(ord.expires_at).toLocaleString()}) (Store Hours: 10:00 AM – 9:00 PM).
+                                <br />
+                                Visit the fitting room, mention Order #{ord.id}, try on, and pay only for what you take!
                               </div>
-                              ⏰ <strong>Hold Deadline:</strong> Reserved for {getTrialTimeframeLabel(ord)} (Valid until {new Date(ord.expires_at).toLocaleString()}) (Store Hours: 10:00 AM – 9:00 PM).
-                              <br />
-                              Visit the fitting room, mention Order #{ord.id}, try on, and pay only for what you take!
-                            </div>
-                          )}
+                            )}
 
-                          {/* AUTO-CANCELLED EXPIRED BADGE */}
-                          {isExpired && (
-                            <div
-                              style={{
-                                background: "#fff1f2",
-                                border: "1px solid #fecdd3",
-                                borderRadius: "8px",
-                                padding: "10px 14px",
-                                margin: "10px 0 14px",
-                                fontSize: "13px",
-                                color: "#9f1239",
-                              }}
-                            >
-                              ⚠️ <strong>Trial Window Expired:</strong> The {getTrialTimeframeLabel(ord)} reservation ended (held until {new Date(ord.expires_at).toLocaleString()}), and your request has been cancelled.
-                            </div>
-                          )}
+                            {/* AUTO-CANCELLED EXPIRED BADGE */}
+                            {isExpired && (
+                              <div
+                                style={{
+                                  background: "#fff1f2",
+                                  border: "1px solid #fecdd3",
+                                  borderRadius: "8px",
+                                  padding: "10px 14px",
+                                  margin: "0 0 14px",
+                                  fontSize: "13px",
+                                  color: "#9f1239",
+                                }}
+                              >
+                                ⚠️ <strong>Trial Window Expired:</strong> The {getTrialTimeframeLabel(ord)} reservation ended (held until {new Date(ord.expires_at).toLocaleString()}), and your request has been cancelled.
+                              </div>
+                            )}
 
-                          {/* ITEMS LIST: DETAILED PURCHASE VS RETURN BREAKDOWN FOR COMPLETED, CLEAN CHIPS FOR ACTIVE/CANCELLED */}
-                          {isCompleted ? (
-                            <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "10px" }}>
+                            {/* AMAZON-STYLE PRODUCT ROWS (ALL ORDER STATES) */}
+                            <div className="amazon-items-list">
                               {ord.items?.map((it) => {
                                 const boughtQty =
                                   it.purchased_quantity !== null && it.purchased_quantity !== undefined
@@ -567,138 +629,133 @@ export default function Cart({ cart, setCart, setPage, goProducts, onOpenLogin }
                                 const itemPaid = Number(it.price) * boughtQty;
                                 const isFullBuy = boughtQty === it.quantity;
                                 const isFullReturn = boughtQty === 0;
+                                const inCatalog = Boolean(it.product);
+                                const stockAvailable = Number(it.available_stock ?? 0);
 
                                 return (
-                                  <div
-                                    key={it.id}
-                                    style={{
-                                      display: "flex",
-                                      justifyContent: "space-between",
-                                      alignItems: "center",
-                                      flexWrap: "wrap",
-                                      gap: "8px",
-                                      background: "var(--paper)",
-                                      border: "1px solid var(--line)",
-                                      borderRadius: "10px",
-                                      padding: "10px 14px",
-                                      fontSize: "13px",
-                                    }}
-                                  >
-                                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                                      <strong>{it.product_name || "Piece"}</strong>
-                                      <span style={{ color: "var(--muted)", fontSize: "12px" }}>
-                                        (Size {it.size}) • Requested: {it.quantity}
-                                      </span>
-                                    </div>
-
-                                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                                      {isFullBuy ? (
-                                        <span
-                                          style={{
-                                            background: "#dcfce7",
-                                            color: "#15803d",
-                                            padding: "3px 10px",
-                                            borderRadius: "12px",
-                                            fontSize: "11.5px",
-                                            fontWeight: "700",
-                                          }}
-                                        >
-                                          ✓ Purchased {it.quantity > 1 ? `(${boughtQty})` : ""}
-                                        </span>
-                                      ) : isFullReturn ? (
-                                        <span
-                                          style={{
-                                            background: "#fef3c7",
-                                            color: "#b45309",
-                                            padding: "3px 10px",
-                                            borderRadius: "12px",
-                                            fontSize: "11.5px",
-                                            fontWeight: "700",
-                                          }}
-                                        >
-                                          ⟲ Not Purchased (Returned to Store)
-                                        </span>
+                                  <div key={it.id} className="amazon-item-row">
+                                    {/* THUMBNAIL + PRODUCT DETAILS */}
+                                    <div className="amazon-item-left">
+                                      {it.product_image ? (
+                                        <img
+                                          src={it.product_image}
+                                          alt={it.product_name || "Piece"}
+                                          className="amazon-item-thumb"
+                                          onClick={() =>
+                                            setPreviewImage({
+                                              url: it.product_image,
+                                              title: it.product_name || "Product Preview",
+                                            })
+                                          }
+                                          title="Click to zoom image"
+                                        />
                                       ) : (
-                                        <>
-                                          <span
-                                            style={{
-                                              background: "#dcfce7",
-                                              color: "#15803d",
-                                              padding: "3px 10px",
-                                              borderRadius: "12px",
-                                              fontSize: "11.5px",
-                                              fontWeight: "700",
-                                            }}
-                                          >
-                                            ✓ Bought {boughtQty} of {it.quantity}
-                                          </span>
-                                          <span
-                                            style={{
-                                              background: "#fef3c7",
-                                              color: "#b45309",
-                                              padding: "3px 10px",
-                                              borderRadius: "12px",
-                                              fontSize: "11.5px",
-                                              fontWeight: "700",
-                                            }}
-                                          >
-                                            ⟲ Returned {returnedQty}
-                                          </span>
-                                        </>
+                                        <div className="amazon-item-placeholder">◈</div>
                                       )}
 
-                                      <strong style={{ minWidth: "66px", textAlign: "right", color: isFullReturn ? "var(--muted)" : "var(--ink)" }}>
-                                        ₹{itemPaid.toLocaleString("en-IN")}
-                                      </strong>
+                                      <div className="amazon-item-details">
+                                        {inCatalog && goProducts ? (
+                                          <button
+                                            type="button"
+                                            className="amazon-item-title-btn"
+                                            onClick={() =>
+                                              goProducts(it.product_category || "All", it.product_name || "")
+                                            }
+                                            title="Open product in catalog"
+                                          >
+                                            {it.product_name || "Piece"}
+                                          </button>
+                                        ) : (
+                                          <strong className="amazon-item-title-plain">
+                                            {it.product_name || "Piece"}
+                                          </strong>
+                                        )}
+
+                                        <div className="amazon-item-submeta">
+                                          <span>{it.product_category || "Fashion"}</span>
+                                          <span>• Size {it.size}</span>
+                                          <span>• Qty: {it.quantity}</span>
+                                          <span>• ₹{Number(it.price).toLocaleString("en-IN")} each</span>
+                                        </div>
+
+                                        {/* OUTCOME BADGE */}
+                                        <div className="amazon-item-badges">
+                                          {isCompleted ? (
+                                            isFullBuy ? (
+                                              <span className="amazon-outcome-pill bought">
+                                                ✓ Purchased {it.quantity > 1 ? `(${boughtQty})` : ""} • ₹{itemPaid.toLocaleString("en-IN")}
+                                              </span>
+                                            ) : isFullReturn ? (
+                                              <span className="amazon-outcome-pill returned">
+                                                ⟲ Not Purchased (Returned to Store) • ₹0
+                                              </span>
+                                            ) : (
+                                              <>
+                                                <span className="amazon-outcome-pill bought">
+                                                  ✓ Bought {boughtQty} of {it.quantity} • ₹{itemPaid.toLocaleString("en-IN")}
+                                                </span>
+                                                <span className="amazon-outcome-pill returned">
+                                                  ⟲ Returned {returnedQty}
+                                                </span>
+                                              </>
+                                            )
+                                          ) : isCancelled ? (
+                                            <span className="amazon-outcome-pill returned">
+                                              ⟲ Returned to Store
+                                            </span>
+                                          ) : (
+                                            <span className="amazon-outcome-pill active">
+                                              🛍 Reserved for In-Store Trial
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+                                    </div>
+
+                                    {/* ACTION BUTTONS: VIEW PRODUCT & BAG AGAIN */}
+                                    <div className="amazon-item-actions">
+                                      {inCatalog ? (
+                                        <>
+                                          {goProducts && (
+                                            <button
+                                              type="button"
+                                              className="amazon-action-btn view"
+                                              onClick={() =>
+                                                goProducts(it.product_category || "All", it.product_name || "")
+                                              }
+                                            >
+                                              View Product ↗
+                                            </button>
+                                          )}
+                                          {(isCompleted || isCancelled) && (
+                                            <button
+                                              type="button"
+                                              className="amazon-action-btn bag-again"
+                                              disabled={stockAvailable <= 0}
+                                              onClick={() => handleBagAgain(it)}
+                                              title={
+                                                stockAvailable > 0
+                                                  ? `Add Size ${it.size} back to Bag It`
+                                                  : `Size ${it.size} out of stock — use View Product to pick another size`
+                                              }
+                                            >
+                                              {stockAvailable > 0
+                                                ? `🛍 Bag Again (${it.size})`
+                                                : `Out in ${it.size}`}
+                                            </button>
+                                          )}
+                                        </>
+                                      ) : (
+                                        <span className="amazon-deleted-note">
+                                          No longer in catalog
+                                        </span>
+                                      )}
                                     </div>
                                   </div>
                                 );
                               })}
-
-                              {/* COMPLETED RECEIPT SUMMARY */}
-                              <div
-                                style={{
-                                  display: "flex",
-                                  justifyContent: "space-between",
-                                  alignItems: "center",
-                                  flexWrap: "wrap",
-                                  gap: "8px",
-                                  borderTop: "1px dashed var(--line)",
-                                  marginTop: "6px",
-                                  paddingTop: "10px",
-                                  fontSize: "13px",
-                                }}
-                              >
-                                <span style={{ color: "var(--muted)" }}>
-                                  Original Bag Value:{" "}
-                                  <span style={{ textDecoration: finalPaid !== originalTotal ? "line-through" : "none" }}>
-                                    ₹{originalTotal.toLocaleString("en-IN")}
-                                  </span>
-                                </span>
-                                <span style={{ color: "#15803d", fontWeight: "700", fontSize: "14px" }}>
-                                  Final Paid in Store: ₹{finalPaid.toLocaleString("en-IN")}
-                                </span>
-                              </div>
                             </div>
-                          ) : (
-                            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "10px" }}>
-                              {ord.items?.map((it) => (
-                                <span
-                                  key={it.id}
-                                  style={{
-                                    background: "var(--paper)",
-                                    border: "1px solid var(--line)",
-                                    borderRadius: "8px",
-                                    padding: "6px 10px",
-                                    fontSize: "12px",
-                                  }}
-                                >
-                                  {it.product_name || "Piece"} (Size {it.size}) × {it.quantity}
-                                  {isCancelled && " • Returned to Store"}
-                                </span>
-                              ))}
-                            </div>
-                          )}
+                          </div>
                         </div>
                       );
                     })}

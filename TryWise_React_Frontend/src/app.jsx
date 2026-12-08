@@ -202,6 +202,8 @@ function MainContent() {
         <Cart
           cart={cart}
           setCart={setCart}
+          addToCart={addToCart}
+          updateCartQty={updateCartQty}
           setPage={setPage}
           goProducts={goProducts}
           onOpenLogin={setLoginModal}

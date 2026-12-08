@@ -161,6 +161,8 @@ class OrderItemSerializer(serializers.ModelSerializer):
     product_image = serializers.SerializerMethodField()
     purchased_quantity = serializers.SerializerMethodField()
     restocked_quantity = serializers.SerializerMethodField()
+    available_stock = serializers.SerializerMethodField()
+    current_price = serializers.SerializerMethodField()
 
     class Meta:
         model = OrderItem
@@ -174,10 +176,23 @@ class OrderItemSerializer(serializers.ModelSerializer):
             'quantity',
             'purchased_quantity',
             'restocked_quantity',
+            'available_stock',
+            'current_price',
             'price',
             'status',
             'is_restocked',
         )
+
+    def get_available_stock(self, obj):
+        if not obj.product:
+            return 0
+        size_col = f"size_{(obj.size or '').lower()}"
+        return getattr(obj.product, size_col, 0)
+
+    def get_current_price(self, obj):
+        if obj.product:
+            return obj.product.price
+        return obj.price
 
     def get_purchased_quantity(self, obj):
         if obj.purchased_quantity is not None:

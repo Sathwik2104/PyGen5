@@ -753,6 +753,45 @@ class PartialQuantityCheckoutTests(TestCase):
         self.assertEqual(rev_res.data['items_restocked_count'], 2)
 
 
+class ProductSortAndFilterTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.products_url = reverse('product-list-create')
+        self.owner = User.objects.create_user(
+            username='owner_sort',
+            email='owner_sort@example.com',
+            password='Password123!',
+            role=UserRole.STORE_OWNER,
+            is_active=True
+        )
+        Product.objects.create(created_by=self.owner, name='Zara Linen Shirt', price=1800, category='Men', size_m=4)
+        Product.objects.create(created_by=self.owner, name='Alpha Cotton Tee', price=700, category='Men', size_m=6)
+        Product.objects.create(created_by=self.owner, name='Metro Denim Jacket', price=3200, category='Women', size_m=2)
+
+    def test_sort_and_price_range_filtering(self):
+        # Price low to high
+        res_asc = self.client.get(self.products_url, {'sort': 'price_asc'})
+        self.assertEqual(res_asc.status_code, status.HTTP_200_OK)
+        self.assertEqual([p['name'] for p in res_asc.data], ['Alpha Cotton Tee', 'Zara Linen Shirt', 'Metro Denim Jacket'])
+
+        # Price high to low
+        res_desc = self.client.get(self.products_url, {'sort': 'price_desc'})
+        self.assertEqual(res_desc.status_code, status.HTTP_200_OK)
+        self.assertEqual([p['name'] for p in res_desc.data], ['Metro Denim Jacket', 'Zara Linen Shirt', 'Alpha Cotton Tee'])
+
+        # Alphabetical A to Z
+        res_az = self.client.get(self.products_url, {'sort': 'name_asc'})
+        self.assertEqual(res_az.status_code, status.HTTP_200_OK)
+        self.assertEqual([p['name'] for p in res_az.data], ['Alpha Cotton Tee', 'Metro Denim Jacket', 'Zara Linen Shirt'])
+
+        # Alphabetical Z to A + price range
+        res_range = self.client.get(self.products_url, {'min_price': 1000, 'max_price': 2500, 'sort': 'name_desc'})
+        self.assertEqual(res_range.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res_range.data), 1)
+        self.assertEqual(res_range.data[0]['name'], 'Zara Linen Shirt')
+
+
+
 
 
 
