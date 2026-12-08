@@ -14,6 +14,59 @@ import { recordProductVisit } from "../services/recentHistory.js";
  *   use inline [+] / [-] buttons to instantly adjust stock, edit product info/prices,
  *   add new products, or delete items.
  */
+const roundPriceStep = (value) => {
+  if (!Number.isFinite(value) || value <= 0) return 100;
+  if (value < 1500) return Math.max(100, Math.round(value / 100) * 100);
+  if (value < 5000) return Math.round(value / 500) * 500;
+  return Math.round(value / 1000) * 1000;
+};
+
+const formatRupeeLabel = (val) => `₹${val.toLocaleString("en-IN")}`;
+
+const buildDynamicPriceBrackets = (prices) => {
+  const valid = prices
+    .map((p) => Number(p))
+    .filter((p) => Number.isFinite(p) && p > 0)
+    .sort((a, b) => a - b);
+
+  const base = [{ key: "all", label: "All", min: null, max: null }];
+  if (valid.length < 2) return base;
+
+  const minPrice = valid[0];
+  const maxPrice = valid[valid.length - 1];
+  if (maxPrice - minPrice < 100) return base;
+
+  let t1 = roundPriceStep(valid[Math.floor((valid.length - 1) / 3)]);
+  let t2 = roundPriceStep(valid[Math.floor(((valid.length - 1) * 2) / 3)]);
+
+  if (t1 < minPrice) {
+    t1 = roundPriceStep(minPrice + (maxPrice - minPrice) * 0.33);
+  }
+
+  if (t1 >= t2 || t2 >= maxPrice) {
+    const mid = roundPriceStep(valid[Math.floor(valid.length / 2)]);
+    const split = mid > minPrice && mid < maxPrice ? mid : roundPriceStep((minPrice + maxPrice) / 2);
+    if (split <= minPrice || split >= maxPrice) return base;
+    return [
+      ...base,
+      { key: `under_${split}`, label: `Under ${formatRupeeLabel(split)}`, min: null, max: split },
+      { key: `above_${split}`, label: `${formatRupeeLabel(split)}+`, min: split, max: null },
+    ];
+  }
+
+  const candidates = [
+    { key: `under_${t1}`, label: `Under ${formatRupeeLabel(t1)}`, min: null, max: t1 },
+    { key: `${t1}_${t2}`, label: `${formatRupeeLabel(t1)} – ${formatRupeeLabel(t2)}`, min: t1, max: t2 },
+    { key: `above_${t2}`, label: `${formatRupeeLabel(t2)}+`, min: t2, max: null },
+  ];
+
+  const populated = candidates.filter((b) =>
+    valid.some((p) => (b.min === null || p >= b.min) && (b.max === null || p <= b.max))
+  );
+
+  return [...base, ...populated];
+};
+
 export default function Products({
   category,
   setCategory,
@@ -102,6 +155,17 @@ export default function Products({
   const [searchInput, setSearchInput] = useState(externalSearchQuery || "");
   const [searchQuery, setSearchQuery] = useState(externalSearchQuery || "");
 
+  // Sort & Dynamic Price Range filter state
+  const [sortBy, setSortBy] = useState("newest");
+  const [catalogPrices, setCatalogPrices] = useState([]);
+  const [pricePreset, setPricePreset] = useState("all");
+  const [minPriceInput, setMinPriceInput] = useState("");
+  const [maxPriceInput, setMaxPriceInput] = useState("");
+  const [activeMinPrice, setActiveMinPrice] = useState(null);
+  const [activeMaxPrice, setActiveMaxPrice] = useState(null);
+
+  const dynamicPriceBrackets = buildDynamicPriceBrackets(catalogPrices);
+
   // Synchronize when external search query changes (e.g. from Chatbot recommendation link)
   useEffect(() => {
     if (externalSearchQuery !== undefined && externalSearchQuery !== searchQuery) {
@@ -115,24 +179,35 @@ export default function Products({
       ? category
       : "All";
 
-  const loadProducts = async (cat = activeCategory, search = searchQuery) => {
+  const loadProducts = async (
+    cat = activeCategory,
+    search = searchQuery,
+    maxP = activeMaxPrice,
+    minP = activeMinPrice,
+    sort = sortBy
+  ) => {
     try {
       setLoading(true);
       setError(null);
-      const data = await fetchProducts(cat, search);
+      const data = await fetchProducts(cat, search, maxP, minP, sort);
       setProducts(data);
 
-      if (cat === "All" && !search) {
+      const isUnfilteredAll = cat === "All" && !search && maxP === null && minP === null;
+      if (isUnfilteredAll) {
         catalogSizeCheckedRef.current = true;
         setIsExpandedLayout(data.length > 9);
+        setCatalogPrices(data.map((p) => Number(p.price)));
       } else if (data.length > 9) {
         setIsExpandedLayout(true);
-      } else if (!catalogSizeCheckedRef.current) {
+      }
+
+      if (!isUnfilteredAll && !catalogSizeCheckedRef.current) {
         catalogSizeCheckedRef.current = true;
         fetchProducts("All", "")
           .then((allData) => {
-            if (Array.isArray(allData) && allData.length > 9) {
-              setIsExpandedLayout(true);
+            if (Array.isArray(allData)) {
+              setIsExpandedLayout(allData.length > 9);
+              setCatalogPrices(allData.map((p) => Number(p.price)));
             }
           })
           .catch(() => {});
@@ -165,12 +240,12 @@ export default function Products({
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  // Load products whenever category, active search query, or user changes
+  // Load products whenever category, search query, sort, price filters, or user changes
   useEffect(() => {
     if (user) {
-      loadProducts(activeCategory, searchQuery);
+      loadProducts(activeCategory, searchQuery, activeMaxPrice, activeMinPrice, sortBy);
     }
-  }, [category, searchQuery, user]);
+  }, [category, searchQuery, activeMinPrice, activeMaxPrice, sortBy, user]);
 
   // Manual search submit (Search button or Enter key - instant execution)
   const handleSearchSubmit = (e) => {
@@ -180,17 +255,58 @@ export default function Products({
     if (setExternalSearchQuery) {
       setExternalSearchQuery(trimmed);
     }
-    loadProducts(activeCategory, trimmed);
+    loadProducts(activeCategory, trimmed, activeMaxPrice, activeMinPrice, sortBy);
   };
 
-  // Clear search and reset list
+  // Clear search only
   const handleClearSearch = () => {
     setSearchInput("");
     setSearchQuery("");
     if (setExternalSearchQuery) {
       setExternalSearchQuery("");
     }
-    loadProducts(activeCategory, "");
+  };
+
+  // Apply dynamic price preset pill
+  const handlePricePreset = (presetKey) => {
+    const chosen = dynamicPriceBrackets.find((b) => b.key === presetKey) || {
+      key: "all",
+      min: null,
+      max: null,
+    };
+    setPricePreset(chosen.key);
+    setMinPriceInput(chosen.min !== null ? String(chosen.min) : "");
+    setMaxPriceInput(chosen.max !== null ? String(chosen.max) : "");
+    setActiveMinPrice(chosen.min);
+    setActiveMaxPrice(chosen.max);
+  };
+
+  // Apply custom min/max price range
+  const handleCustomPriceApply = (e) => {
+    e.preventDefault();
+    const parsedMin = minPriceInput !== "" ? Math.max(0, Number(minPriceInput)) : null;
+    const parsedMax = maxPriceInput !== "" ? Math.max(0, Number(maxPriceInput)) : null;
+    if (parsedMin !== null && parsedMax !== null && parsedMin > parsedMax) {
+      setActiveMinPrice(parsedMax);
+      setActiveMaxPrice(parsedMin);
+      setMinPriceInput(String(parsedMax));
+      setMaxPriceInput(String(parsedMin));
+    } else {
+      setActiveMinPrice(parsedMin);
+      setActiveMaxPrice(parsedMax);
+    }
+    setPricePreset(parsedMin === null && parsedMax === null ? "all" : "custom");
+  };
+
+  // Clear all active filters (search + price + sort)
+  const handleResetAllFilters = () => {
+    setSearchInput("");
+    setSearchQuery("");
+    if (setExternalSearchQuery) {
+      setExternalSearchQuery("");
+    }
+    setSortBy("newest");
+    handlePricePreset("all");
   };
 
   // Handle customer choosing a size
@@ -235,14 +351,16 @@ export default function Products({
       const nextProducts = products.filter((p) => p.id !== productId);
       setProducts(nextProducts);
 
-      // Re-evaluate catalog layout threshold immediately after product deletion
-      if (activeCategory === "All" && !searchQuery) {
+      // Re-evaluate catalog layout threshold & dynamic price brackets after product deletion
+      if (activeCategory === "All" && !searchQuery && activeMinPrice === null && activeMaxPrice === null) {
         setIsExpandedLayout(nextProducts.length > 9);
+        setCatalogPrices(nextProducts.map((p) => Number(p.price)));
       } else {
         fetchProducts("All", "")
           .then((allData) => {
             if (Array.isArray(allData)) {
               setIsExpandedLayout(allData.length > 9);
+              setCatalogPrices(allData.map((p) => Number(p.price)));
             }
           })
           .catch(() => {});
@@ -372,19 +490,99 @@ export default function Products({
         </form>
       </div>
 
-      {/* ACTIVE SEARCH STATUS BANNER */}
-      {searchQuery && (
+      {/* SORT & PRICE RANGE BAR */}
+      <div className="products-filter-bar">
+        {/* DYNAMIC PRICE PRESETS + CUSTOM MIN/MAX */}
+        <div className="price-filter-group">
+          <span className="filter-bar-label">Price:</span>
+          {dynamicPriceBrackets.map((preset) => (
+            <button
+              key={preset.key}
+              type="button"
+              className={`price-preset-btn ${pricePreset === preset.key ? "active" : ""}`}
+              onClick={() => handlePricePreset(preset.key)}
+            >
+              {preset.label}
+            </button>
+          ))}
+
+          <form className="custom-price-form" onSubmit={handleCustomPriceApply}>
+            <input
+              type="number"
+              min="0"
+              placeholder="Min ₹"
+              value={minPriceInput}
+              onChange={(e) => setMinPriceInput(e.target.value)}
+              className="custom-price-input"
+              aria-label="Minimum price"
+            />
+            <span className="custom-price-sep">–</span>
+            <input
+              type="number"
+              min="0"
+              placeholder="Max ₹"
+              value={maxPriceInput}
+              onChange={(e) => setMaxPriceInput(e.target.value)}
+              className="custom-price-input"
+              aria-label="Maximum price"
+            />
+            <button type="submit" className="custom-price-apply-btn">
+              Apply
+            </button>
+          </form>
+        </div>
+
+        {/* SORT SELECTOR */}
+        <div className="sort-filter-group">
+          <label htmlFor="products-sort-select" className="filter-bar-label">
+            Sort By:
+          </label>
+          <select
+            id="products-sort-select"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value)}
+            className="products-sort-select"
+          >
+            <option value="newest">Newest Arrivals</option>
+            <option value="price_asc">Price: Low to High</option>
+            <option value="price_desc">Price: High to Low</option>
+            <option value="name_asc">Name: A to Z</option>
+            <option value="name_desc">Name: Z to A</option>
+          </select>
+        </div>
+      </div>
+
+      {/* ACTIVE SEARCH / FILTER STATUS BANNER */}
+      {(searchQuery || activeMinPrice !== null || activeMaxPrice !== null) && (
         <div className="search-status-banner">
           <span>
-            Showing results for <strong>"{searchQuery}"</strong> in <strong>{activeCategory}</strong> ({products.length} {products.length === 1 ? "product" : "products"} found)
+            Showing{" "}
+            {searchQuery ? (
+              <>
+                results for <strong>"{searchQuery}"</strong>{" "}
+              </>
+            ) : null}
+            in <strong>{activeCategory}</strong>
+            {(activeMinPrice !== null || activeMaxPrice !== null) && (
+              <>
+                {" "}
+                • Price:{" "}
+                <strong>
+                  {activeMinPrice !== null ? `₹${activeMinPrice.toLocaleString("en-IN")}` : "₹0"}
+                  {" – "}
+                  {activeMaxPrice !== null ? `₹${activeMaxPrice.toLocaleString("en-IN")}` : "Any"}
+                </strong>
+              </>
+            )}{" "}
+            ({products.length} {products.length === 1 ? "product" : "products"} found)
           </span>
           <button
             type="button"
             className="search-status-clear-btn"
-            onClick={handleClearSearch}
-            title="Clear search"
+            onClick={handleResetAllFilters}
+            title="Clear all active filters"
           >
-            Clear Search ✕
+            Clear Filters ✕
           </button>
         </div>
       )}
@@ -394,26 +592,28 @@ export default function Products({
 
       {!loading && products.length === 0 && (
         <div className="empty">
-          <div className="empty-icon">{searchQuery ? "🔍" : "🛍"}</div>
+          <div className="empty-icon">{searchQuery || activeMinPrice !== null || activeMaxPrice !== null ? "🔍" : "🛍"}</div>
           <div className="empty-title">
             {searchQuery
               ? `No products found matching "${searchQuery}" in ${activeCategory}`
+              : activeMinPrice !== null || activeMaxPrice !== null
+              ? `No products found in this price range (${activeCategory})`
               : "No products found in this category."}
           </div>
           <div className="empty-text">
-            {searchQuery
-              ? "Try adjusting your search keyword, check for typos, or browse the entire collection."
+            {searchQuery || activeMinPrice !== null || activeMaxPrice !== null
+              ? "Try adjusting your search keyword, widening your price range, or resetting filters."
               : isStoreOwner
               ? "Click '+ Add New Product' above to stock your store!"
               : "Check back soon for new arrivals."}
           </div>
-          {searchQuery && (
+          {(searchQuery || activeMinPrice !== null || activeMaxPrice !== null) && (
             <button
               className="primary"
-              onClick={handleClearSearch}
+              onClick={handleResetAllFilters}
               style={{ marginTop: "18px", padding: "10px 24px", borderRadius: "25px" }}
             >
-              Clear Search & Show All
+              Reset Filters & Show All
             </button>
           )}
         </div>
@@ -662,9 +862,19 @@ export default function Products({
           product={editingProduct}
           close={() => setEditingProduct(null)}
           onProductUpdated={(updated) => {
-            setProducts((prev) =>
-              prev.map((p) => (p.id === updated.id ? { ...p, ...updated } : p))
-            );
+            const nextList = products.map((p) => (p.id === updated.id ? { ...p, ...updated } : p));
+            setProducts(nextList);
+            if (activeCategory === "All" && !searchQuery && activeMinPrice === null && activeMaxPrice === null) {
+              setCatalogPrices(nextList.map((p) => Number(p.price)));
+            } else {
+              fetchProducts("All", "")
+                .then((allData) => {
+                  if (Array.isArray(allData)) {
+                    setCatalogPrices(allData.map((p) => Number(p.price)));
+                  }
+                })
+                .catch(() => {});
+            }
           }}
         />
       )}

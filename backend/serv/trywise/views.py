@@ -759,6 +759,18 @@ class ProductListCreateView(APIView):
             except ValueError:
                 pass
 
+        sort = request.query_params.get('sort', 'newest').strip().lower()
+        if sort == 'price_asc':
+            products = products.order_by('price', '-created_at')
+        elif sort == 'price_desc':
+            products = products.order_by('-price', '-created_at')
+        elif sort == 'name_asc':
+            products = products.order_by(Lower('name'), '-created_at')
+        elif sort == 'name_desc':
+            products = products.order_by(Lower('name').desc(), '-created_at')
+        else:
+            products = products.order_by('-created_at')
+
         serializer = ProductSerializer(products, many=True, context={'request': request})
         return Response(serializer.data, status=status.HTTP_200_OK)
 
