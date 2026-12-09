@@ -46,7 +46,7 @@ Imagine walking into a boutique on a crowded weekend. Instead of digging through
 - **Cross-Device Cloud Cart Persistence (`/api/cart/`):** Items added to **Bag It** are saved to your account in the cloud (`CustomerCartItem`), so you can build a bag on your laptop at home and view it seamlessly on your smartphone when arriving at the store.
 - **Trial Requests ("My Trial Requests"):**
   - Filter requests cleanly across **All**, **Active Trials**, **Completed**, and **Cancelled**.
-  - View clickable product thumbnails, product titles with **`View Product ↗`** links back to the live catalog, and stock-aware **`Bag Again`** buttons on completed or expired orders.
+  - View clickable product thumbnails, product titles with **`View Product ↗`** links back to the live catalog (complete with an in-page **`← Back to My Trial Requests`** button and browser Back sync that return directly to your exact tab & filter), and stock-aware **`Bag Again`** buttons on completed or expired orders.
   - Track live fitting room readiness (`Accepted`, `✨ Ready to Try On!`) with reservation hold countdowns and store hours, plus item-by-item purchase/return breakdowns (`✓ Purchased`, `⟲ Returned to Store`, `✓ Bought 3 of 5 • ⟲ Returned 2`) and `Final Paid`.
 
 ### 2. Smart Shopping & Store FAQ Assistant (Groq Cloud AI)
