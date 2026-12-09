@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { AuthProvider, useAuth } from "./context/AuthContext.jsx";
 import { ToastProvider } from "./context/ToastContext.jsx";
 import Header from "./components/Header.jsx";
@@ -18,24 +18,125 @@ function MainContent() {
   const { user, tokens } = useAuth();
   const [loginModal, setLoginModal] = useState(null); // 'login' | 'register'
   const [addProductModal, setAddProductModal] = useState(false);
-  const [page, setPage] = useState("home");
+  const [page, setPageState] = useState("home");
   const [category, setCategory] = useState("All");
   const [searchQuery, setSearchQuery] = useState("");
   const [cart, setCart] = useState([]);
   const [profileOpen, setProfileOpen] = useState(false);
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
   const [postLoginIntent, setPostLoginIntent] = useState(null);
+  const [productsReturnOrigin, setProductsReturnOrigin] = useState(null);
+  const [cartPreferredTab, setCartPreferredTab] = useState(null);
+  const [featuredProductId, setFeaturedProductId] = useState(null);
+  const isPopStateRef = useRef(false);
+
+  const navigateTo = (nextPage, opts = {}) => {
+    const nextCat = opts.category !== undefined ? opts.category : category;
+    const nextSearch = opts.searchQuery !== undefined ? opts.searchQuery : searchQuery;
+    const nextReturnOrigin = opts.returnOrigin !== undefined ? opts.returnOrigin : null;
+    const nextFeaturedId = opts.featuredProductId !== undefined ? opts.featuredProductId : null;
+
+    if (opts.category !== undefined) setCategory(nextCat);
+    if (opts.searchQuery !== undefined) setSearchQuery(nextSearch);
+    setProductsReturnOrigin(nextReturnOrigin);
+    setFeaturedProductId(nextFeaturedId);
+
+    if (opts.cartTab) {
+      setCartPreferredTab({
+        tab: opts.cartTab,
+        filter: opts.cartFilter || "all",
+        nonce: Date.now(),
+      });
+    } else if (nextPage !== "cart") {
+      setCartPreferredTab(null);
+    }
+
+    setPageState(nextPage);
+
+    if (!isPopStateRef.current) {
+      const historyState = {
+        page: nextPage,
+        category: nextCat,
+        searchQuery: nextSearch,
+        returnOrigin: nextReturnOrigin,
+        featuredProductId: nextFeaturedId,
+        cartTab: opts.cartTab || null,
+        cartFilter: opts.cartFilter || null,
+      };
+      try {
+        if (opts.replace) {
+          window.history.replaceState(historyState, "");
+        } else {
+          window.history.pushState(historyState, "");
+        }
+      } catch (err) {
+        // Ignore history API errors in restricted contexts
+      }
+    }
+  };
+
+  const setPage = (nextPage, opts = {}) => {
+    navigateTo(nextPage, { ...opts, returnOrigin: null });
+  };
+
+  // Sync SPA page navigation with browser Back / Forward buttons (popstate)
+  useEffect(() => {
+    try {
+      window.history.replaceState(
+        {
+          page: "home",
+          category: "All",
+          searchQuery: "",
+          returnOrigin: null,
+          cartTab: null,
+          cartFilter: null,
+        },
+        ""
+      );
+    } catch (err) {
+      // Ignore history API errors
+    }
+
+    const handlePopState = (event) => {
+      const st = event.state;
+      if (!st || !st.page) return;
+      isPopStateRef.current = true;
+      if (st.category !== undefined) setCategory(st.category);
+      if (st.searchQuery !== undefined) setSearchQuery(st.searchQuery);
+      setProductsReturnOrigin(st.returnOrigin || null);
+      setFeaturedProductId(st.featuredProductId || null);
+      if (st.cartTab) {
+        setCartPreferredTab({
+          tab: st.cartTab,
+          filter: st.cartFilter || "all",
+          nonce: Date.now(),
+        });
+      } else {
+        setCartPreferredTab(null);
+      }
+      setPageState(st.page);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      setTimeout(() => {
+        isPopStateRef.current = false;
+      }, 0);
+    };
+
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
 
   // Execute intent-based redirection after user logs in or registers
   useEffect(() => {
     if (user && postLoginIntent) {
       if (postLoginIntent.page === "products") {
         const cat = postLoginIntent.category || "All";
-        setCategory(cat);
-        setSearchQuery(postLoginIntent.search || "");
-        setPage("products");
+        navigateTo("products", {
+          category: cat,
+          searchQuery: postLoginIntent.search || "",
+          returnOrigin: null,
+        });
       } else if (postLoginIntent.page === "cart") {
-        setPage("cart");
+        navigateTo("cart");
       }
       window.scrollTo({ top: 0, behavior: "smooth" });
       setPostLoginIntent(null);
@@ -78,7 +179,7 @@ function MainContent() {
     }
   }, [user, tokens]);
 
-  const goProducts = (targetCategory = "All", initialSearch = "") => {
+  const goProducts = (targetCategory = "All", initialSearch = "", returnOrigin = null, extraOpts = {}) => {
     const cat =
       typeof targetCategory === "string" &&
       (targetCategory === "Women" || targetCategory === "Men")
@@ -86,14 +187,53 @@ function MainContent() {
         : "All";
 
     if (!user) {
-      setPostLoginIntent({ page: "products", category: cat, search: initialSearch });
+      setPostLoginIntent({
+        page: "products",
+        category: cat,
+        search: initialSearch,
+        featuredProductId: extraOpts?.featuredProductId || null,
+      });
       setLoginModal("login");
       return;
     }
 
-    setCategory(cat);
-    setSearchQuery(initialSearch || "");
-    setPage("products");
+    // Preserve the originating tab/filter on the current history entry so browser Back restores it
+    if (returnOrigin?.page === "cart") {
+      try {
+        window.history.replaceState(
+          {
+            ...(window.history.state || {}),
+            page: "cart",
+            cartTab: returnOrigin.tab || "orders",
+            cartFilter: returnOrigin.filter || "all",
+          },
+          ""
+        );
+      } catch (err) {
+        // Ignore history API errors
+      }
+    }
+
+    navigateTo("products", {
+      category: cat,
+      searchQuery: initialSearch || "",
+      returnOrigin: returnOrigin || null,
+      featuredProductId: extraOpts?.featuredProductId || null,
+    });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleBackFromProducts = () => {
+    if (!productsReturnOrigin) {
+      setPage("home");
+      return;
+    }
+    const target = productsReturnOrigin;
+    navigateTo(target.page || "cart", {
+      cartTab: target.tab || "orders",
+      cartFilter: target.filter || "all",
+      returnOrigin: null,
+    });
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -195,6 +335,9 @@ function MainContent() {
           updateCartQty={updateCartQty}
           onOpenAddProduct={() => setAddProductModal(true)}
           onOpenLogin={setLoginModal}
+          returnOrigin={productsReturnOrigin}
+          onBack={handleBackFromProducts}
+          featuredProductId={featuredProductId}
         />
       )}
 
@@ -207,6 +350,7 @@ function MainContent() {
           setPage={setPage}
           goProducts={goProducts}
           onOpenLogin={setLoginModal}
+          preferredTab={cartPreferredTab}
         />
       )}
 

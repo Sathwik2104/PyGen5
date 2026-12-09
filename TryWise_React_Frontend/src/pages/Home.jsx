@@ -317,8 +317,12 @@ export default function Home({
               {/* CURRENT PRODUCT CARD (FOREGROUND) */}
               <div
                 className="fashion"
-                onClick={() => go(currentItem?.category || "All")}
-                title="Click to view piece in collection"
+                onClick={() =>
+                  go(currentItem?.category || "All", "", null, {
+                    featuredProductId: currentItem?.id || null,
+                  })
+                }
+                title="Click to view piece at the top of collection"
               >
                 <div className="fashion-header">
                   <span className="fashion-badge">
@@ -375,7 +379,11 @@ export default function Home({
 
               <div
                 className="float"
-                onClick={() => go(currentItem?.category || "All")}
+                onClick={() =>
+                  go(currentItem?.category || "All", "", null, {
+                    featuredProductId: currentItem?.id || null,
+                  })
+                }
                 style={{ cursor: "pointer" }}
                 title="Click to view in collection"
               >

@@ -31,7 +31,7 @@ const getTrialTimeframeLabel = (ord) => {
   return "trial";
 };
 
-export default function Cart({ cart, setCart, addToCart, updateCartQty, setPage, goProducts, onOpenLogin }) {
+export default function Cart({ cart, setCart, addToCart, updateCartQty, setPage, goProducts, onOpenLogin, preferredTab }) {
   const { user, tokens } = useAuth();
   const { showToast } = useToast();
 
@@ -40,15 +40,26 @@ export default function Cart({ cart, setCart, addToCart, updateCartQty, setPage,
   const [successOrder, setSuccessOrder] = useState(null);
   const [previewImage, setPreviewImage] = useState(null);
   const [customerOrders, setCustomerOrders] = useState([]);
-  const [activeTab, setActiveTab] = useState(cart.length > 0 ? "bag" : "orders");
-  const [orderFilter, setOrderFilter] = useState("all");
+  const [activeTab, setActiveTab] = useState(
+    preferredTab?.tab ? preferredTab.tab : cart.length > 0 ? "bag" : "orders"
+  );
+  const [orderFilter, setOrderFilter] = useState(preferredTab?.filter || "all");
+
+  useEffect(() => {
+    if (preferredTab?.tab) {
+      setActiveTab(preferredTab.tab);
+    }
+    if (preferredTab?.filter) {
+      setOrderFilter(preferredTab.filter);
+    }
+  }, [preferredTab]);
 
   useEffect(() => {
     if (user && tokens?.access) {
       fetchOrders(tokens.access)
         .then((data) => {
           setCustomerOrders(data);
-          if (cart.length === 0 && data && data.length > 0) {
+          if (!preferredTab?.tab && cart.length === 0 && data && data.length > 0) {
             setActiveTab("orders");
           }
         })
@@ -659,7 +670,16 @@ export default function Cart({ cart, setCart, addToCart, updateCartQty, setPage,
                                             type="button"
                                             className="amazon-item-title-btn"
                                             onClick={() =>
-                                              goProducts(it.product_category || "All", it.product_name || "")
+                                              goProducts(
+                                                it.product_category || "All",
+                                                it.product_name || "",
+                                                {
+                                                  page: "cart",
+                                                  tab: "orders",
+                                                  filter: orderFilter,
+                                                  label: "← Back to My Trial Requests",
+                                                }
+                                              )
                                             }
                                             title="Open product in catalog"
                                           >
@@ -721,7 +741,16 @@ export default function Cart({ cart, setCart, addToCart, updateCartQty, setPage,
                                               type="button"
                                               className="amazon-action-btn view"
                                               onClick={() =>
-                                                goProducts(it.product_category || "All", it.product_name || "")
+                                                goProducts(
+                                                  it.product_category || "All",
+                                                  it.product_name || "",
+                                                  {
+                                                    page: "cart",
+                                                    tab: "orders",
+                                                    filter: orderFilter,
+                                                    label: "← Back to My Trial Requests",
+                                                  }
+                                                )
                                               }
                                             >
                                               View Product ↗

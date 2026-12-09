@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useToast } from "../context/ToastContext.jsx";
 import { fetchProducts, updateProductStock, deleteProduct } from "../services/api.js";
@@ -77,6 +77,9 @@ export default function Products({
   onOpenLogin,
   searchQuery: externalSearchQuery = "",
   setSearchQuery: setExternalSearchQuery,
+  returnOrigin = null,
+  onBack = null,
+  featuredProductId = null,
 }) {
   const { user, tokens } = useAuth();
   const isStoreOwner = user?.role === "store_owner";
@@ -163,8 +166,22 @@ export default function Products({
   const [maxPriceInput, setMaxPriceInput] = useState("");
   const [activeMinPrice, setActiveMinPrice] = useState(null);
   const [activeMaxPrice, setActiveMaxPrice] = useState(null);
+  const [pinnedProductId, setPinnedProductId] = useState(featuredProductId);
+
+  useEffect(() => {
+    setPinnedProductId(featuredProductId);
+  }, [featuredProductId]);
 
   const dynamicPriceBrackets = buildDynamicPriceBrackets(catalogPrices);
+
+  // Pin clicked carousel product cleanly at position #1 while keeping full catalog visible
+  const displayedProducts = useMemo(() => {
+    if (!pinnedProductId) return products;
+    const idx = products.findIndex((p) => p.id === pinnedProductId);
+    if (idx <= 0) return products;
+    const target = products[idx];
+    return [target, ...products.slice(0, idx), ...products.slice(idx + 1)];
+  }, [products, pinnedProductId]);
 
   // Synchronize when external search query changes (e.g. from Chatbot recommendation link)
   useEffect(() => {
@@ -232,6 +249,9 @@ export default function Products({
   useEffect(() => {
     const timer = setTimeout(() => {
       const trimmed = searchInput.trim();
+      if (trimmed !== searchQuery) {
+        setPinnedProductId(null);
+      }
       setSearchQuery(trimmed);
       if (setExternalSearchQuery && externalSearchQuery !== trimmed) {
         setExternalSearchQuery(trimmed);
@@ -424,6 +444,18 @@ export default function Products({
         transition: "max-width 0.25s ease",
       }}
     >
+      {returnOrigin && onBack && (
+        <div className="products-back-bar">
+          <button
+            type="button"
+            className="products-back-btn"
+            onClick={onBack}
+          >
+            {returnOrigin.label || "← Back to My Trial Requests"}
+          </button>
+        </div>
+      )}
+
       <div className="products-header">
         <div>
           <label>TRYWISE COLLECTION</label>
@@ -453,7 +485,10 @@ export default function Products({
             <button
               key={item}
               className={activeCategory === item ? "sel" : ""}
-              onClick={() => setCategory(item)}
+              onClick={() => {
+                setPinnedProductId(null);
+                setCategory(item);
+              }}
             >
               {item}
             </button>
@@ -540,7 +575,10 @@ export default function Products({
           <select
             id="products-sort-select"
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value)}
+            onChange={(e) => {
+              setPinnedProductId(null);
+              setSortBy(e.target.value);
+            }}
             className="products-sort-select"
           >
             <option value="newest">Newest Arrivals</option>
@@ -621,7 +659,8 @@ export default function Products({
 
       {/* ADAPTIVE PRODUCT GRID: 3 cols (1200px) when catalog <= 9, latched 4 cols (1460px) when > 9 */}
       <div className={`grid ${isExpandedLayout ? "grid-4" : "grid-3"}`}>
-        {products.map((product) => {
+        {displayedProducts.map((product) => {
+          const isFeatured = pinnedProductId === product.id;
           const currentSize = selectedSizes[product.id] || "S";
           const stockInfo = getStockInfo(product, currentSize);
           const maxStockForSize = product[`size_${currentSize.toLowerCase()}`] || 0;
@@ -631,7 +670,7 @@ export default function Products({
           const pulseKey = `${product.id}_${currentSize}`;
 
           return (
-            <article className="product-card" key={product.id}>
+            <article className={`product-card ${isFeatured ? "is-featured" : ""}`} key={product.id}>
               {/* IMAGE / THUMBNAIL (CLICK TO ZOOM) */}
               <div
                 className={`product-img-box ${product.image ? "clickable" : ""}`}
@@ -652,6 +691,10 @@ export default function Products({
                 )}
 
                 <span className="badge-category">{product.category}</span>
+
+                {isFeatured && (
+                  <span className="badge-featured">✦ Selected Pick</span>
+                )}
 
                 {product.image && (
                   <span className="badge-zoom">🔍 Zoom</span>
