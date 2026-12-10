@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useToast } from "../context/ToastContext.jsx";
-import { fetchOrders, updateOrderStatusWithItems, fetchStoreRevenue, fetchStoreConfig, updateStoreConfig } from "../services/api.js";
+import { fetchOrders, updateOrderStatusWithItems, fetchStoreRevenue, fetchStoreConfig, updateStoreConfig, exchangeOrderItemSize } from "../services/api.js";
 import ImageModal from "../components/ImageModal.jsx";
 
 /**
@@ -55,6 +55,10 @@ export default function StoreRequests({ onOpenLogin }) {
 
   // Per-order duration override state: { [orderId]: { value: number, unit: 'minutes' | 'hours' } }
   const [orderHoldOverrides, setOrderHoldOverrides] = useState({});
+
+  // Inline Size Exchange drawer state: { orderId, itemId, newSize, exchangeQty } | null
+  const [swapDrawer, setSwapDrawer] = useState(null);
+  const [swapSubmittingId, setSwapSubmittingId] = useState(null);
 
   const loadOrders = async () => {
     try {
@@ -258,7 +262,7 @@ export default function StoreRequests({ onOpenLogin }) {
       // Re-synchronize purchased quantities from the updated order items
       if (updated?.items) {
         setItemDecisions((prev) => {
-          const updatedOrderDecs = { ...(prev[orderId] || {}) };
+          const updatedOrderDecs = {};
           updated.items.forEach((it) => {
             updatedOrderDecs[it.id] = resolveItemPurchasedQty(it);
           });
@@ -277,6 +281,63 @@ export default function StoreRequests({ onOpenLogin }) {
       alert(err.message || "Failed to update order status.");
     } finally {
       setUpdatingId(null);
+    }
+  };
+
+  const openSwapDrawer = (orderId, item) => {
+    if (swapDrawer?.itemId === item.id) {
+      setSwapDrawer(null);
+      return;
+    }
+    const stocks = item.all_size_stocks || {};
+    const candidates = ["S", "M", "L", "XL"].filter((s) => s !== item.size);
+    const firstAvailable = candidates.find((s) => (stocks[s] || 0) > 0) || candidates[0];
+    setSwapDrawer({
+      orderId,
+      itemId: item.id,
+      newSize: firstAvailable,
+      exchangeQty: item.quantity,
+    });
+  };
+
+  const handleSizeExchange = async (orderId, item, mode) => {
+    try {
+      setSwapSubmittingId(item.id);
+      const payload =
+        mode === "cancel_proposal"
+          ? { item_id: item.id, mode: "cancel_proposal" }
+          : {
+              item_id: item.id,
+              new_size: swapDrawer?.newSize,
+              exchange_qty: swapDrawer?.exchangeQty || item.quantity,
+              mode,
+            };
+
+      const updated = await exchangeOrderItemSize(orderId, payload, tokens?.access);
+      setOrders((prev) => prev.map((ord) => (ord.id === orderId ? { ...ord, ...updated } : ord)));
+
+      if (updated?.items) {
+        setItemDecisions((prev) => {
+          const synced = {};
+          updated.items.forEach((it) => {
+            synced[it.id] = resolveItemPurchasedQty(it);
+          });
+          return { ...prev, [orderId]: synced };
+        });
+      }
+
+      setSwapDrawer(null);
+      if (mode === "instant") {
+        showToast("Size swapped immediately & inventory synced.", "success");
+      } else if (mode === "propose") {
+        showToast("Size exchange proposal sent! New size held awaiting customer approval.", "success");
+      } else {
+        showToast("Size proposal cancelled & pre-held unit returned to stock.", "info");
+      }
+    } catch (err) {
+      showToast(err.message || "Could not process size exchange.", "error");
+    } finally {
+      setSwapSubmittingId(null);
     }
   };
 
@@ -612,9 +673,14 @@ export default function StoreRequests({ onOpenLogin }) {
                     <span className="order-status-label">Status:</span>
                     <select
                       value={order.status}
-                      disabled={updatingId === order.id}
+                      disabled={updatingId === order.id || isFinished}
                       onChange={(e) => handleStatusChange(order.id, e.target.value)}
                       className={`status-dropdown status-${order.status.replace(/\s+/g, "-")}`}
+                      title={
+                        isFinished
+                          ? `Request #${order.id} is ${order.status} and locked`
+                          : "Update request status"
+                      }
                     >
                       <option value="Pending">Pending</option>
                       <option value="Accepted">Accepted</option>
@@ -649,9 +715,14 @@ export default function StoreRequests({ onOpenLogin }) {
                   const isAllBought = boughtQty === item.quantity;
                   const isAllRestocked = boughtQty === 0;
                   const isPartial = boughtQty > 0 && boughtQty < item.quantity;
+                  const isPendingProposal = item.pending_exchange_status === "pending";
+                  const isDrawerOpen = swapDrawer?.itemId === item.id;
+                  const sizeStocks = item.all_size_stocks || {};
+                  const otherSizes = ["S", "M", "L", "XL"].filter((s) => s !== item.size);
 
                   return (
-                    <div key={item.id} className="order-item-row" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
+                    <div key={item.id} className="order-item-row order-item-row-wrap">
+                      <div className="order-item-main-line">
                       <div className="order-item-left">
                         {item.product_image ? (
                           <img
@@ -675,14 +746,45 @@ export default function StoreRequests({ onOpenLogin }) {
                           <div className="order-item-cat">
                             Category: {item.product_category}
                           </div>
+                          {item.exchanged_from_size && (
+                            <span className="exchange-origin-tag">
+                              🔄 Swapped from {item.exchanged_from_size}
+                            </span>
+                          )}
+                          {isPendingProposal && (
+                            <div className="exchange-pending-inline">
+                              <span className="exchange-pending-pill">
+                                ⏳ Awaiting Customer Approval: {item.size} → {item.pending_exchange_size} ({item.pending_exchange_qty})
+                              </span>
+                              <button
+                                type="button"
+                                className="swap-cancel-prop-btn"
+                                disabled={swapSubmittingId === item.id}
+                                onClick={() => handleSizeExchange(order.id, item, "cancel_proposal")}
+                              >
+                                {swapSubmittingId === item.id ? "..." : "Cancel Proposal"}
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </div>
 
                       {/* SIZE, QUANTITY & RESTOCK CONTROLS */}
-                      <div className="order-item-right" style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+                      <div className="order-item-right" style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
                         <span className="order-item-size-badge">
                           Size: {item.size}
                         </span>
+
+                        {!isFinished && item.product && !isPendingProposal && (
+                          <button
+                            type="button"
+                            className={`swap-size-trigger-btn ${isDrawerOpen ? "active" : ""}`}
+                            onClick={() => openSwapDrawer(order.id, item)}
+                            title="Exchange requested size (in-store or ask customer approval)"
+                          >
+                            🔄 {isDrawerOpen ? "Close Swap" : "Swap Size"}
+                          </button>
+                        )}
 
                         <span className="order-item-qty">
                           Qty: <strong>{item.quantity}</strong>
@@ -799,6 +901,103 @@ export default function StoreRequests({ onOpenLogin }) {
                           </div>
                         )}
                       </div>
+                      </div>
+
+                      {/* INLINE SIZE EXCHANGE DRAWER */}
+                      {isDrawerOpen && !isFinished && (
+                        <div className="store-swap-drawer">
+                          <div className="store-swap-fields">
+                            <div className="store-swap-field">
+                              <span className="store-swap-label">New Size:</span>
+                              <div className="store-swap-size-pills">
+                                {otherSizes.map((sz) => {
+                                  const avail = sizeStocks[sz] ?? 0;
+                                  const selected = swapDrawer?.newSize === sz;
+                                  return (
+                                    <button
+                                      key={sz}
+                                      type="button"
+                                      disabled={avail === 0}
+                                      className={`store-swap-size-pill ${selected ? "selected" : ""}`}
+                                      onClick={() =>
+                                        setSwapDrawer((prev) => ({ ...prev, newSize: sz }))
+                                      }
+                                      title={avail === 0 ? `Size ${sz} is out of stock` : `${avail} in stock`}
+                                    >
+                                      {sz} <small>({avail})</small>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            {item.quantity > 1 && (
+                              <div className="store-swap-field">
+                                <span className="store-swap-label">Units to Swap:</span>
+                                <div className="qty-checkout-stepper">
+                                  <button
+                                    type="button"
+                                    className="qty-checkout-step-btn"
+                                    disabled={(swapDrawer?.exchangeQty || 1) <= 1}
+                                    onClick={() =>
+                                      setSwapDrawer((prev) => ({
+                                        ...prev,
+                                        exchangeQty: Math.max(1, (prev?.exchangeQty || 1) - 1),
+                                      }))
+                                    }
+                                  >
+                                    -
+                                  </button>
+                                  <span className="qty-checkout-count">
+                                    {swapDrawer?.exchangeQty}/{item.quantity}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="qty-checkout-step-btn"
+                                    disabled={(swapDrawer?.exchangeQty || 1) >= item.quantity}
+                                    onClick={() =>
+                                      setSwapDrawer((prev) => ({
+                                        ...prev,
+                                        exchangeQty: Math.min(item.quantity, (prev?.exchangeQty || 1) + 1),
+                                      }))
+                                    }
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="store-swap-actions">
+                            <button
+                              type="button"
+                              className="swap-mode-btn instant"
+                              disabled={
+                                swapSubmittingId === item.id ||
+                                (sizeStocks[swapDrawer?.newSize] ?? 0) < (swapDrawer?.exchangeQty || 1)
+                              }
+                              onClick={() => handleSizeExchange(order.id, item, "instant")}
+                              title="Customer agreed in fitting room: swap immediately & update stock"
+                            >
+                              {swapSubmittingId === item.id ? "Swapping..." : "✓ Swap Now (In-Store)"}
+                            </button>
+
+                            <button
+                              type="button"
+                              className="swap-mode-btn propose"
+                              disabled={
+                                swapSubmittingId === item.id ||
+                                (sizeStocks[swapDrawer?.newSize] ?? 0) < (swapDrawer?.exchangeQty || 1)
+                              }
+                              onClick={() => handleSizeExchange(order.id, item, "propose")}
+                              title="Pre-hold new size and email customer to approve or cancel in My Trial Requests"
+                            >
+                              {swapSubmittingId === item.id ? "Sending..." : "✉️ Ask Approval"}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -808,15 +1007,27 @@ export default function StoreRequests({ onOpenLogin }) {
               <div className="order-footer" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
                 <div>
                   <span style={{ color: "var(--muted)", fontSize: "0.9rem" }}>Original Bag Total: </span>
-                  <strong style={{ textDecoration: order.final_price != null && Number(order.final_price) !== Number(order.total_price) ? "line-through" : "none", color: "#64748b" }}>
+                  <strong
+                    style={{
+                      textDecoration:
+                        isFinished &&
+                        order.final_price != null &&
+                        Number(order.final_price) !== Number(order.total_price)
+                          ? "line-through"
+                          : "none",
+                      color: "#64748b",
+                    }}
+                  >
                     ₹{Number(order.total_price).toLocaleString("en-IN")}
                   </strong>
                 </div>
 
-                {/* FINAL PAID BILL */}
-                {order.final_price != null ? (
+                {/* FINAL PAID BILL (ONLY WHEN COMPLETED OR CANCELLED) */}
+                {isFinished && order.final_price != null ? (
                   <div style={{ textAlign: "right" }}>
-                    <span style={{ fontSize: "0.9rem", color: "#10b981", fontWeight: "700" }}>Final Bill Paid: </span>
+                    <span style={{ fontSize: "0.9rem", color: order.status === "Cancelled" ? "#dc2626" : "#10b981", fontWeight: "700" }}>
+                      {order.status === "Cancelled" ? "Final Bill (Cancelled): " : "Final Bill Paid: "}
+                    </span>
                     <strong style={{ fontSize: "1.2rem", color: "#0f172a" }}>
                       ₹{Number(order.final_price).toLocaleString("en-IN")}
                     </strong>
@@ -832,9 +1043,17 @@ export default function StoreRequests({ onOpenLogin }) {
 
                     <button
                       className="primary"
-                      disabled={updatingId === order.id}
+                      disabled={
+                        updatingId === order.id ||
+                        order.items.some((it) => it.pending_exchange_status === "pending")
+                      }
                       onClick={() => handleStatusChange(order.id, "Completed")}
                       style={{ padding: "8px 16px", fontSize: "0.9rem" }}
+                      title={
+                        order.items.some((it) => it.pending_exchange_status === "pending")
+                          ? "Awaiting customer approval on a proposed size exchange"
+                          : "Complete order and restock unpurchased pieces"
+                      }
                     >
                       {updatingId === order.id ? "Processing..." : "✓ Complete & Restock Others"}
                     </button>

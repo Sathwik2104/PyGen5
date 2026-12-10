@@ -27,11 +27,14 @@ from .emails import (
     send_order_ready_email_to_customer,
     send_password_reset_otp_email,
     send_registration_otp_email,
+    send_size_exchange_proposal_email_to_customer,
+    send_size_exchange_response_email_to_owners,
     send_store_login_otp_email,
     send_welcome_registration_email
 )
 from .models import (
     EmailOTP,
+    ExchangeApprovalStatus,
     Order,
     OrderItem,
     OrderItemStatus,
@@ -47,12 +50,14 @@ from .serializers import (
     AddCartItemInputSerializer,
     CreateOrderSerializer,
     CustomerCartItemSerializer,
+    CustomerExchangeResponseSerializer,
     ForgotPasswordRequestSerializer,
     LoginSerializer,
     OrderSerializer,
     ProductSerializer,
     RegisterSerializer,
     ResetPasswordSerializer,
+    SizeExchangeInputSerializer,
     StoreConfigurationSerializer,
     UpdateOrderInputSerializer,
     UserSerializer,
@@ -904,6 +909,150 @@ class ProductDetailView(APIView):
 # ORDER / BAG REQUEST VIEWS & AUTO-EXPIRATION
 # ==============================================================================
 
+SIZE_COL_MAP = {
+    'S': 'size_s',
+    'M': 'size_m',
+    'L': 'size_l',
+    'XL': 'size_xl',
+}
+
+
+def release_pending_exchange_hold(item, new_status=ExchangeApprovalStatus.NONE):
+    """
+    Returns temporarily held proposed-size stock back to inventory and clears pending exchange fields.
+    Must be called inside transaction.atomic().
+    """
+    if (
+        item.pending_exchange_status == ExchangeApprovalStatus.PENDING
+        and item.pending_exchange_size
+        and item.pending_exchange_qty > 0
+    ):
+        if item.product:
+            prod = Product.objects.select_for_update().get(id=item.product.id)
+            size_col = SIZE_COL_MAP.get(item.pending_exchange_size.upper())
+            if size_col:
+                current_qty = getattr(prod, size_col, 0)
+                setattr(prod, size_col, current_qty + item.pending_exchange_qty)
+                prod.save(update_fields=[size_col, 'updated_at'])
+
+    if (
+        item.pending_exchange_status != new_status
+        or item.pending_exchange_size
+        or item.pending_exchange_qty
+    ):
+        item.pending_exchange_size = ''
+        item.pending_exchange_qty = 0
+        item.pending_exchange_status = new_status
+        item.save(update_fields=['pending_exchange_size', 'pending_exchange_qty', 'pending_exchange_status'])
+
+
+def apply_size_exchange(order, item, new_size, exchange_qty, deduct_new_stock=True):
+    """
+    Executes a full or partial size exchange on an OrderItem inside transaction.atomic().
+    - Returns `exchange_qty` units of `item.size` back to product stock.
+    - Deducts `exchange_qty` from `new_size` if `deduct_new_stock=True` (instant swap).
+    - Merges into an existing reserved line item of `new_size` if one already exists on the order,
+      or splits a partial quantity into a new line item while preserving `exchanged_from_size`.
+    """
+    if not item.product:
+        raise ValueError("Cannot exchange size because this product is no longer in the catalog.")
+
+    old_size = item.size.upper()
+    new_size = new_size.upper()
+    if old_size == new_size:
+        raise ValueError("New size must differ from the current size.")
+    if exchange_qty < 1 or exchange_qty > item.quantity:
+        raise ValueError(f"Exchange quantity must be between 1 and {item.quantity}.")
+
+    prod = Product.objects.select_for_update().get(id=item.product.id)
+    old_col = SIZE_COL_MAP.get(old_size)
+    new_col = SIZE_COL_MAP.get(new_size)
+    if not old_col or not new_col:
+        raise ValueError("Invalid product size specified.")
+
+    updated_prod_fields = ['updated_at']
+    if deduct_new_stock:
+        avail_new = getattr(prod, new_col, 0)
+        if avail_new < exchange_qty:
+            raise ValueError(f"Insufficient stock for Size {new_size}. Only {avail_new} available.")
+        setattr(prod, new_col, avail_new - exchange_qty)
+        updated_prod_fields.append(new_col)
+
+    # Restore original size units back to store inventory
+    setattr(prod, old_col, getattr(prod, old_col, 0) + exchange_qty)
+    updated_prod_fields.append(old_col)
+    prod.save(update_fields=list(dict.fromkeys(updated_prod_fields)))
+
+    # Look for an existing active line item in `new_size` on the same order to merge cleanly
+    target_item = order.items.select_for_update().filter(
+        product=item.product,
+        size=new_size,
+        status=OrderItemStatus.RESERVED,
+    ).exclude(id=item.id).exclude(pending_exchange_status=ExchangeApprovalStatus.PENDING).first()
+
+    if exchange_qty == item.quantity:
+        if target_item:
+            target_item.quantity += exchange_qty
+            if not target_item.exchanged_from_size:
+                target_item.exchanged_from_size = old_size
+            target_item.pending_exchange_status = ExchangeApprovalStatus.APPROVED
+            target_item.save(update_fields=['quantity', 'exchanged_from_size', 'pending_exchange_status'])
+            item.delete()
+            result_item = target_item
+        else:
+            if not item.exchanged_from_size:
+                item.exchanged_from_size = old_size
+            item.size = new_size
+            item.pending_exchange_size = ''
+            item.pending_exchange_qty = 0
+            item.pending_exchange_status = ExchangeApprovalStatus.APPROVED
+            item.save(update_fields=[
+                'size', 'exchanged_from_size', 'pending_exchange_size',
+                'pending_exchange_qty', 'pending_exchange_status',
+            ])
+            result_item = item
+    else:
+        # Partial swap: reduce source item and merge/create target item
+        item.quantity -= exchange_qty
+        item.pending_exchange_size = ''
+        item.pending_exchange_qty = 0
+        item.pending_exchange_status = ExchangeApprovalStatus.NONE
+        item.save(update_fields=[
+            'quantity', 'pending_exchange_size', 'pending_exchange_qty', 'pending_exchange_status',
+        ])
+
+        if target_item:
+            target_item.quantity += exchange_qty
+            if not target_item.exchanged_from_size:
+                target_item.exchanged_from_size = old_size
+            target_item.pending_exchange_status = ExchangeApprovalStatus.APPROVED
+            target_item.save(update_fields=['quantity', 'exchanged_from_size', 'pending_exchange_status'])
+            result_item = target_item
+        else:
+            result_item = OrderItem.objects.create(
+                order=order,
+                product=item.product,
+                product_name=item.product_name,
+                product_category=item.product_category,
+                product_image_url=item.product_image_url,
+                size=new_size,
+                quantity=exchange_qty,
+                price=item.price,
+                status=OrderItemStatus.RESERVED,
+                is_restocked=False,
+                exchanged_from_size=old_size,
+                pending_exchange_status=ExchangeApprovalStatus.APPROVED,
+            )
+
+    order.total_price = sum((it.price * it.quantity) for it in order.items.all())
+    order_fields = ['total_price', 'updated_at']
+    if order.status in (OrderStatus.PENDING, OrderStatus.ACCEPTED, OrderStatus.READY) and order.final_price is not None:
+        order.final_price = None
+        order_fields.append('final_price')
+    order.save(update_fields=order_fields)
+    return result_item
+
+
 def expire_overdue_orders():
     """
     Finds all orders in 'Ready for Pickup' whose 24-hour trial window (expires_at) has passed.
@@ -934,6 +1083,7 @@ def expire_overdue_orders():
                     continue
 
                 for item in ord_obj.items.select_for_update():
+                    release_pending_exchange_hold(item, new_status=ExchangeApprovalStatus.DECLINED)
                     already_restocked = (
                         item.restocked_quantity
                         if (item.restocked_quantity > 0 or item.purchased_quantity is not None)
@@ -1130,6 +1280,12 @@ class OrderDetailView(APIView):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
         old_status = order.status
+        if old_status in (OrderStatus.COMPLETED, OrderStatus.CANCELLED):
+            return Response(
+                {'detail': f"Request #{order.id} is already {old_status} and cannot be modified or reopened."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         new_status = serializer.validated_data.get('status', order.status)
         item_actions = serializer.validated_data.get('item_actions', [])
 
@@ -1188,9 +1344,10 @@ class OrderDetailView(APIView):
                             item.status = OrderItemStatus.PURCHASED
                         item.save(update_fields=['purchased_quantity', 'restocked_quantity', 'is_restocked', 'status'])
 
-                # If status changed to CANCELLED: restock all remaining un-restocked units
+                # If status changed to CANCELLED: restock all remaining un-restocked units & release any pending exchange holds
                 if new_status == OrderStatus.CANCELLED:
                     for item in order.items.select_for_update():
+                        release_pending_exchange_hold(item, new_status=ExchangeApprovalStatus.DECLINED)
                         already_restocked = (
                             item.restocked_quantity
                             if (item.restocked_quantity > 0 or item.purchased_quantity is not None)
@@ -1215,6 +1372,8 @@ class OrderDetailView(APIView):
 
                 # If status is COMPLETED: compute final_price from effective purchased quantities
                 elif new_status == OrderStatus.COMPLETED:
+                    if order.items.filter(pending_exchange_status=ExchangeApprovalStatus.PENDING).exists():
+                        raise ValueError("Cannot complete order while a size exchange proposal is awaiting customer approval.")
                     total_final = 0
                     for it in order.items.all():
                         if it.purchased_quantity is None and not it.is_restocked and it.status == OrderItemStatus.RESERVED:
@@ -1224,6 +1383,10 @@ class OrderDetailView(APIView):
                             it.save(update_fields=['purchased_quantity', 'restocked_quantity', 'status'])
                         total_final += it.price * it.effective_purchased_quantity
                     order.final_price = total_final
+
+                else:
+                    # Active trial statuses (Pending, Accepted, Ready for Pickup) never carry a finalized bill
+                    order.final_price = None
 
                 # If transitioning to Ready for Pickup: set configurable trial reservation window
                 update_fields = ['status', 'final_price', 'updated_at']
@@ -1322,11 +1485,204 @@ class OrderDetailView(APIView):
             out_serializer = OrderSerializer(order, context={'request': request})
             return Response(out_serializer.data, status=status.HTTP_200_OK)
 
+        except ValueError as ve:
+            return Response({'detail': str(ve)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             logger.exception("Error updating order")
             return Response({'detail': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     put = patch
+
+
+class OrderSizeExchangeView(APIView):
+    """
+    POST /api/orders/<pk>/exchange-size/
+    Store Owner performs a full or partial size exchange on an active order:
+      - mode='instant': In-store fitting-room agreement; immediately swaps stock & splits/updates item.
+      - mode='propose': Remote/pre-arrival proposal; pre-holds new size stock & asks customer for approval.
+      - mode='cancel_proposal': Store owner withdraws a pending proposal & releases the pre-held stock.
+    """
+    permission_classes = [permissions.IsAuthenticated, IsStoreOwner]
+
+    def post(self, request, pk):
+        try:
+            order = Order.objects.get(pk=pk)
+        except Order.DoesNotExist:
+            return Response({'detail': 'Order not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        if order.status not in (OrderStatus.PENDING, OrderStatus.ACCEPTED, OrderStatus.READY):
+            return Response(
+                {'detail': 'Size exchanges can only be performed on Pending, Accepted, or Ready for Pickup requests.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = SizeExchangeInputSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        item_id = serializer.validated_data['item_id']
+        mode = serializer.validated_data['mode']
+        new_size = (serializer.validated_data.get('new_size') or '').upper()
+        req_qty = serializer.validated_data.get('exchange_qty')
+
+        try:
+            email_payload = None
+            with transaction.atomic():
+                order = Order.objects.select_for_update().get(pk=pk)
+                try:
+                    item = order.items.select_for_update().get(id=item_id)
+                except OrderItem.DoesNotExist:
+                    return Response({'detail': f'Order item #{item_id} not found on Order #{pk}.'}, status=status.HTTP_404_NOT_FOUND)
+
+                if mode == 'cancel_proposal':
+                    if item.pending_exchange_status != ExchangeApprovalStatus.PENDING:
+                        raise ValueError("There is no active size exchange proposal on this item.")
+                    release_pending_exchange_hold(item, new_status=ExchangeApprovalStatus.NONE)
+                else:
+                    if not item.product:
+                        raise ValueError("Cannot exchange size because this product was deleted from the catalog.")
+                    if new_size == item.size.upper():
+                        raise ValueError("Please pick a different size from the customer's current size.")
+
+                    exchange_qty = item.quantity if req_qty is None else int(req_qty)
+                    if exchange_qty < 1 or exchange_qty > item.quantity:
+                        raise ValueError(f"Exchange quantity must be between 1 and {item.quantity}.")
+
+                    # Clear any earlier proposal hold on this item before applying new exchange/proposal
+                    if item.pending_exchange_status == ExchangeApprovalStatus.PENDING:
+                        release_pending_exchange_hold(item, new_status=ExchangeApprovalStatus.NONE)
+
+                    if mode == 'instant':
+                        apply_size_exchange(order, item, new_size, exchange_qty, deduct_new_stock=True)
+                    else:
+                        prod = Product.objects.select_for_update().get(id=item.product.id)
+                        new_col = SIZE_COL_MAP.get(new_size)
+                        avail_new = getattr(prod, new_col, 0) if new_col else 0
+                        if avail_new < exchange_qty:
+                            raise ValueError(f"Insufficient stock for Size {new_size}. Only {avail_new} available.")
+                        setattr(prod, new_col, avail_new - exchange_qty)
+                        prod.save(update_fields=[new_col, 'updated_at'])
+
+                        item.pending_exchange_size = new_size
+                        item.pending_exchange_qty = exchange_qty
+                        item.pending_exchange_status = ExchangeApprovalStatus.PENDING
+                        item.save(update_fields=[
+                            'pending_exchange_size', 'pending_exchange_qty', 'pending_exchange_status'
+                        ])
+                        email_payload = (item.id, new_size, exchange_qty)
+
+            if email_payload:
+                target_id, prop_size, prop_qty = email_payload
+                fresh_item = order.items.filter(id=target_id).first() or item
+                try:
+                    send_size_exchange_proposal_email_to_customer(order, fresh_item, prop_size, prop_qty)
+                except Exception as mail_err:
+                    logger.error(f"Failed to email size proposal for Order #{order.id}: {mail_err}")
+
+            order.refresh_from_db()
+            out_serializer = OrderSerializer(order, context={'request': request})
+            return Response(out_serializer.data, status=status.HTTP_200_OK)
+
+        except ValueError as ve:
+            return Response({'detail': str(ve)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            logger.exception("Error performing size exchange")
+            return Response({'detail': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class CustomerExchangeResponseView(APIView):
+    """
+    POST /api/orders/<pk>/respond-exchange/
+    Customer approves a proposed size exchange or cancels the request cleanly.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk):
+        try:
+            order = Order.objects.get(pk=pk)
+        except Order.DoesNotExist:
+            return Response({'detail': 'Order not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        if order.customer_id != request.user.id:
+            return Response({'detail': 'You do not have permission to respond to this order.'}, status=status.HTTP_403_FORBIDDEN)
+
+        if order.status not in (OrderStatus.PENDING, OrderStatus.ACCEPTED, OrderStatus.READY):
+            return Response({'detail': 'This request is no longer active.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        serializer = CustomerExchangeResponseSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        item_id = serializer.validated_data['item_id']
+        decision = serializer.validated_data['decision']
+
+        try:
+            notify_args = None
+            with transaction.atomic():
+                order = Order.objects.select_for_update().get(pk=pk)
+                try:
+                    item = order.items.select_for_update().get(id=item_id)
+                except OrderItem.DoesNotExist:
+                    return Response({'detail': f'Order item #{item_id} not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+                if (
+                    item.pending_exchange_status != ExchangeApprovalStatus.PENDING
+                    or not item.pending_exchange_size
+                    or item.pending_exchange_qty < 1
+                ):
+                    raise ValueError("There is no pending size exchange proposal for this item.")
+
+                old_size = item.size
+                proposed_size = item.pending_exchange_size
+                exchange_qty = min(item.quantity, item.pending_exchange_qty)
+
+                if decision == 'approve':
+                    result_item = apply_size_exchange(order, item, proposed_size, exchange_qty, deduct_new_stock=False)
+                    notify_args = ('approve', result_item.id, old_size, proposed_size, exchange_qty)
+                else:
+                    for ord_item in order.items.select_for_update():
+                        release_pending_exchange_hold(ord_item, new_status=ExchangeApprovalStatus.DECLINED)
+                        already_restocked = (
+                            ord_item.restocked_quantity
+                            if (ord_item.restocked_quantity > 0 or ord_item.purchased_quantity is not None)
+                            else (ord_item.quantity if ord_item.is_restocked else 0)
+                        )
+                        restock_delta = max(0, ord_item.quantity - already_restocked)
+                        if restock_delta > 0 and ord_item.product:
+                            prod = Product.objects.select_for_update().get(id=ord_item.product.id)
+                            size_col = SIZE_COL_MAP.get(ord_item.size.upper())
+                            if size_col:
+                                setattr(prod, size_col, getattr(prod, size_col, 0) + restock_delta)
+                                prod.save(update_fields=[size_col, 'updated_at'])
+
+                        ord_item.purchased_quantity = 0
+                        ord_item.restocked_quantity = ord_item.quantity
+                        ord_item.is_restocked = True
+                        ord_item.status = OrderItemStatus.RESTOCKED
+                        ord_item.save(update_fields=['purchased_quantity', 'restocked_quantity', 'is_restocked', 'status'])
+
+                    order.status = OrderStatus.CANCELLED
+                    order.final_price = 0.00
+                    order.save(update_fields=['status', 'final_price', 'updated_at'])
+                    notify_args = ('cancel_order', item.id, old_size, proposed_size, exchange_qty)
+
+            if notify_args:
+                dec, res_id, o_size, p_size, qty = notify_args
+                fresh_item = order.items.filter(id=res_id).first() or item
+                try:
+                    send_size_exchange_response_email_to_owners(order, fresh_item, dec, o_size, p_size, qty)
+                except Exception as mail_err:
+                    logger.error(f"Failed to notify store owners for Order #{order.id} exchange response: {mail_err}")
+
+            order.refresh_from_db()
+            out_serializer = OrderSerializer(order, context={'request': request})
+            return Response(out_serializer.data, status=status.HTTP_200_OK)
+
+        except ValueError as ve:
+            return Response({'detail': str(ve)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            logger.exception("Error responding to size exchange proposal")
+            return Response({'detail': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 # ==============================================================================

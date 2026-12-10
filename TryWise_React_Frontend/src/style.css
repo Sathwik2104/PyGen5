@@ -4764,3 +4764,283 @@ footer p {
     color: #6d28d9;
     transform: translateX(-2px);
 }
+
+/* ==========================================================================
+   PHASE 3: HYBRID & PARTIAL SIZE EXCHANGE UI (STORE OWNER & CUSTOMER)
+   ========================================================================== */
+
+.order-item-row-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.order-item-main-line {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    width: 100%;
+}
+
+.swap-size-trigger-btn {
+    padding: 5px 12px;
+    border-radius: 20px;
+    border: 1px solid #d8b4fe;
+    background: #faf5ff;
+    color: #6d28d9;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.18s ease;
+}
+
+.swap-size-trigger-btn:hover,
+.swap-size-trigger-btn.active {
+    background: #7c3aed;
+    border-color: #7c3aed;
+    color: #ffffff;
+}
+
+.store-swap-drawer {
+    background: #faf5ff;
+    border: 1.5px solid #ddd6fe;
+    border-radius: 12px;
+    padding: 12px 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.store-swap-fields {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 16px;
+}
+
+.store-swap-field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.store-swap-label {
+    font-size: 12px;
+    font-weight: 700;
+    color: #4c1d95;
+}
+
+.store-swap-size-pills {
+    display: flex;
+    gap: 6px;
+}
+
+.store-swap-size-pill {
+    padding: 4px 10px;
+    border-radius: 8px;
+    border: 1px solid #d8b4fe;
+    background: #ffffff;
+    color: #1e293b;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.store-swap-size-pill small {
+    font-weight: 500;
+    color: #64748b;
+}
+
+.store-swap-size-pill.selected {
+    background: #6d28d9;
+    border-color: #6d28d9;
+    color: #ffffff;
+}
+
+.store-swap-size-pill.selected small {
+    color: #ede9fe;
+}
+
+.store-swap-size-pill:hover:not(:disabled):not(.selected) {
+    background: #ede9fe;
+    border-color: #8b5cf6;
+}
+
+.store-swap-size-pill:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.store-swap-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.swap-mode-btn {
+    padding: 7px 14px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: all 0.18s ease;
+}
+
+.swap-mode-btn.instant {
+    background: var(--ink);
+    color: #ffffff;
+}
+
+.swap-mode-btn.instant:hover:not(:disabled) {
+    background: #7c3aed;
+}
+
+.swap-mode-btn.propose {
+    background: #ffffff;
+    color: #6d28d9;
+    border-color: #c4b5fd;
+}
+
+.swap-mode-btn.propose:hover:not(:disabled) {
+    background: #ede9fe;
+    border-color: #7c3aed;
+}
+
+.swap-mode-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.exchange-origin-tag {
+    display: inline-block;
+    margin-top: 3px;
+    padding: 2px 9px;
+    border-radius: 12px;
+    font-size: 11px;
+    font-weight: 700;
+    background: #eff6ff;
+    color: #1d4ed8;
+    border: 1px solid #bfdbfe;
+}
+
+.exchange-pending-inline {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 4px;
+}
+
+.exchange-pending-pill {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 12px;
+    font-size: 11.5px;
+    font-weight: 700;
+    background: #fef3c7;
+    color: #b45309;
+    border: 1px solid #fde68a;
+}
+
+.swap-cancel-prop-btn {
+    padding: 3px 10px;
+    border-radius: 12px;
+    border: 1px solid #fca5a5;
+    background: #fff1f2;
+    color: #b91c1c;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.swap-cancel-prop-btn:hover:not(:disabled) {
+    background: #fee2e2;
+}
+
+.amazon-item-row.has-proposal {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+}
+
+.amazon-item-main-line {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    width: 100%;
+}
+
+.customer-exchange-proposal-box {
+    background: #f5f3ff;
+    border: 1.5px solid #c4b5fd;
+    border-left: 4px solid #7c3aed;
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.customer-exchange-proposal-text {
+    font-size: 13px;
+    color: #3b0764;
+    line-height: 1.45;
+    flex: 1;
+    min-width: 220px;
+}
+
+.customer-exchange-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.customer-exchange-btn {
+    padding: 7px 14px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.18s ease;
+}
+
+.customer-exchange-btn.approve {
+    background: var(--ink);
+    color: #ffffff;
+    border: 1px solid var(--ink);
+}
+
+.customer-exchange-btn.approve:hover:not(:disabled) {
+    background: #7c3aed;
+    border-color: #7c3aed;
+}
+
+.customer-exchange-btn.cancel {
+    background: #ffffff;
+    color: #b91c1c;
+    border: 1px solid #fca5a5;
+}
+
+.customer-exchange-btn.cancel:hover:not(:disabled) {
+    background: #fef2f2;
+    border-color: #ef4444;
+}
+
+.customer-exchange-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+

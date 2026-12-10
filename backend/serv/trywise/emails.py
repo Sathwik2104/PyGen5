@@ -704,3 +704,131 @@ def send_order_deadline_updated_email_to_customer(order, old_expires_at=None, is
     return _send_html_email(subject, text_content, html_content, [customer.email])
 
 
+def send_size_exchange_proposal_email_to_customer(order, item, proposed_size, exchange_qty):
+    """
+    Notifies customer when the store owner proposes a size exchange (holding the new size in reserve)
+    and asks the customer to approve the change or cancel the request inside My Trial Requests.
+    """
+    customer = order.customer
+    if not customer.email:
+        return False
+
+    customer_name = f"{customer.first_name} {customer.last_name}".strip() or customer.username
+    product_name = item.product.name if item.product else (item.product_name or "Reserved Item")
+    subject = f"🔄 Size Exchange Proposal for Request #{order.id} - TryWise"
+
+    partial_note = (
+        f"({exchange_qty} of {item.quantity} units)"
+        if exchange_qty < item.quantity
+        else f"(Qty: {exchange_qty})"
+    )
+
+    text_content = (
+        f"Hello {customer_name},\n\n"
+        f"For your Bag It Request #{order.id}, the store owner has proposed a size adjustment:\n\n"
+        f"• Item: {product_name}\n"
+        f"• Original Size: {item.size} → Proposed Size: {proposed_size} {partial_note}\n\n"
+        f"We have temporarily held Size {proposed_size} ({exchange_qty} unit{'s' if exchange_qty > 1 else ''}) for you.\n"
+        f"Please log in to TryWise → My Trial Requests to either:\n"
+        f"  1) Approve Size {proposed_size} to confirm the swap, OR\n"
+        f"  2) Cancel the Request to release the reservation cleanly.\n\n"
+        f"Warm regards,\n"
+        f"The TryWise Team"
+    )
+
+    html_content = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 28px 24px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
+        <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #7c3aed; padding-bottom: 16px; margin-bottom: 20px;">
+            <h1 style="font-size: 24px; font-weight: 800; color: #0f172a; margin: 0;">Try<span style="color: #7c3aed;">Wise</span></h1>
+            <span style="background: #f5f3ff; color: #6d28d9; font-size: 12px; font-weight: 700; padding: 4px 12px; border-radius: 20px;">ACTION NEEDED</span>
+        </div>
+        <h2 style="font-size: 18px; color: #1e293b; margin-top: 0;">🔄 Size Exchange Proposed on Request #{order.id}</h2>
+        <p style="color: #475569; font-size: 15px; line-height: 1.6;">
+            Hello <strong>{customer_name}</strong>,<br>
+            The store owner has suggested a size exchange for an item in your Request <strong>#{order.id}</strong> and placed the new size on temporary hold for you.
+        </p>
+        <div style="background-color: #f5f3ff; border: 1.5px solid #ddd6fe; border-left: 4px solid #7c3aed; border-radius: 8px; padding: 16px 18px; margin: 20px 0;">
+            <p style="margin: 0 0 6px; color: #0f172a; font-size: 15px; font-weight: 700;">{product_name}</p>
+            <p style="margin: 4px 0; color: #475569; font-size: 14px;">
+                <strong>Size Change:</strong>
+                <span style="text-decoration: line-through; color: #64748b;">Size {item.size}</span>
+                &nbsp;→&nbsp;
+                <span style="color: #6d28d9; font-weight: 700;">Size {proposed_size}</span>
+                <span style="color: #64748b; font-size: 13px;"> {partial_note}</span>
+            </p>
+        </div>
+        <p style="color: #475569; font-size: 14px; line-height: 1.6;">
+            Open <strong>TryWise → My Trial Requests</strong> on your account to <strong>Approve Size {proposed_size}</strong> or <strong>Cancel Request</strong>.
+        </p>
+        <hr style="border: none; border-top: 1px solid #f1f5f9; margin: 24px 0;">
+        <p style="color: #94a3b8; font-size: 12px; text-align: center; margin: 0;">
+            TryWise Smart In-Store Shopping
+        </p>
+    </div>
+    """
+    return _send_html_email(subject, text_content, html_content, [customer.email])
+
+
+def send_size_exchange_response_email_to_owners(order, item, decision, old_size, new_size, exchange_qty):
+    """
+    Notifies active store owners when a customer approves a proposed size exchange
+    or cancels the request in response.
+    """
+    owners = User.objects.filter(role=UserRole.STORE_OWNER, is_active=True)
+    owner_emails = [o.email for o in owners if o.email]
+    if not owner_emails:
+        return False
+
+    customer = order.customer
+    customer_name = f"{customer.first_name} {customer.last_name}".strip() or customer.username
+    product_name = item.product.name if item.product else (item.product_name or "Reserved Item")
+
+    if decision == 'approve':
+        subject = f"✅ Customer Approved Size {new_size} on Request #{order.id} - TryWise"
+        badge_bg = "#ecfdf5"
+        badge_color = "#047857"
+        badge_text = "EXCHANGE APPROVED"
+        summary_line = (
+            f"{customer_name} approved exchanging <strong>{exchange_qty} unit(s)</strong> of "
+            f"<strong>{product_name}</strong> from <strong>Size {old_size}</strong> to <strong>Size {new_size}</strong>."
+        )
+        next_step = f"Stock has been updated automatically (Size {old_size} returned, Size {new_size} confirmed). You may proceed with Request #{order.id}."
+    else:
+        subject = f"✕ Customer Cancelled Request #{order.id} After Size Proposal - TryWise"
+        badge_bg = "#fef2f2"
+        badge_color = "#b91c1c"
+        badge_text = "REQUEST CANCELLED"
+        summary_line = (
+            f"{customer_name} declined the proposed exchange ({old_size} → {new_size}) for <strong>{product_name}</strong> "
+            f"and cancelled Request #{order.id}."
+        )
+        next_step = "All reserved and temporarily held stock for this order has been returned to inventory."
+
+    text_content = (
+        f"Store Owner Alert - Request #{order.id}\n\n"
+        f"Customer: {customer_name} ({customer.email})\n"
+        f"Item: {product_name}\n"
+        f"Decision: {badge_text} ({old_size} -> {new_size}, Qty: {exchange_qty})\n\n"
+        f"{next_step}\n"
+    )
+
+    html_content = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 28px 24px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
+        <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid {badge_color}; padding-bottom: 16px; margin-bottom: 20px;">
+            <h1 style="font-size: 24px; font-weight: 800; color: #0f172a; margin: 0;">Try<span style="color: {badge_color};">Wise</span></h1>
+            <span style="background: {badge_bg}; color: {badge_color}; font-size: 12px; font-weight: 700; padding: 4px 12px; border-radius: 20px;">{badge_text}</span>
+        </div>
+        <h2 style="font-size: 18px; color: #1e293b; margin-top: 0;">Response for Request #{order.id}</h2>
+        <p style="color: #475569; font-size: 15px; line-height: 1.6;">{summary_line}</p>
+        <div style="background-color: #f8fafc; border-left: 4px solid {badge_color}; border-radius: 6px; padding: 14px 16px; margin: 20px 0;">
+            <p style="margin: 0; color: #334155; font-size: 14px;">{next_step}</p>
+        </div>
+        <p style="color: #94a3b8; font-size: 12px; text-align: center; margin: 0;">
+            TryWise Store Owner Portal
+        </p>
+    </div>
+    """
+    return _send_html_email(subject, text_content, html_content, owner_emails)
+
+
+

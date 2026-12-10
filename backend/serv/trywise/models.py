@@ -109,6 +109,13 @@ class OrderItemStatus(models.TextChoices):
     RESTOCKED = 'restocked', 'Restocked'
 
 
+class ExchangeApprovalStatus(models.TextChoices):
+    NONE = 'none', 'None'
+    PENDING = 'pending', 'Pending Customer Approval'
+    APPROVED = 'approved', 'Approved'
+    DECLINED = 'declined', 'Declined'
+
+
 class OrderItem(models.Model):
     """
     OrderItem Model:
@@ -149,6 +156,28 @@ class OrderItem(models.Model):
     is_restocked = models.BooleanField(
         default=False,
         help_text="Flag to indicate whether unpurchased item stock was returned to inventory"
+    )
+    exchanged_from_size = models.CharField(
+        max_length=5,
+        blank=True,
+        default='',
+        help_text="Original size before store-owner size exchange"
+    )
+    pending_exchange_size = models.CharField(
+        max_length=5,
+        blank=True,
+        default='',
+        help_text="Proposed new size awaiting customer approval"
+    )
+    pending_exchange_qty = models.PositiveIntegerField(
+        default=0,
+        help_text="Units held for a proposed size exchange"
+    )
+    pending_exchange_status = models.CharField(
+        max_length=15,
+        choices=ExchangeApprovalStatus.choices,
+        default=ExchangeApprovalStatus.NONE,
+        help_text="Approval state for a remote size exchange proposal"
     )
 
     @property

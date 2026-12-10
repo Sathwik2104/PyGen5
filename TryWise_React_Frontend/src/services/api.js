@@ -681,3 +681,66 @@ export async function sendChatMessage(message, token) {
   }
   return resData;
 }
+
+/**
+ * Store Owner swaps or proposes a size exchange (full or partial qty) for an active order item
+ * @param {number} orderId
+ * @param {Object} payload - { item_id, new_size?, exchange_qty?, mode: 'instant' | 'propose' | 'cancel_proposal' }
+ * @param {string} token
+ */
+export async function exchangeOrderItemSize(orderId, payload, token) {
+  const response = await fetch(`${API_BASE_URL}/orders/${orderId}/exchange-size/`, {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const resData = await response.json();
+  if (!response.ok) {
+    const errorMsg =
+      resData?.detail ||
+      (resData && typeof resData === "object"
+        ? Object.entries(resData)
+            .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`)
+            .join(" | ")
+        : null) ||
+      "Failed to process size exchange.";
+    throw new Error(errorMsg);
+  }
+  return resData;
+}
+
+/**
+ * Customer responds to a pending size exchange proposal ('approve' | 'cancel_order')
+ * @param {number} orderId
+ * @param {Object} payload - { item_id, decision: 'approve' | 'cancel_order' }
+ * @param {string} token
+ */
+export async function respondToSizeExchange(orderId, payload, token) {
+  const response = await fetch(`${API_BASE_URL}/orders/${orderId}/respond-exchange/`, {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const resData = await response.json();
+  if (!response.ok) {
+    const errorMsg =
+      resData?.detail ||
+      (resData && typeof resData === "object"
+        ? Object.entries(resData)
+            .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`)
+            .join(" | ")
+        : null) ||
+      "Failed to submit exchange response.";
+    throw new Error(errorMsg);
+  }
+  return resData;
+}
+

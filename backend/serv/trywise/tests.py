@@ -4,8 +4,20 @@ from rest_framework import status
 from rest_framework.test import APIClient
 from django.contrib.auth import get_user_model
 from django.core import mail
-from trywise.models import Product, Order, OrderItem, OrderItemStatus, OrderStatus, EmailOTP, OTPPurpose, UserRole
-from trywise.views import read_registration_token
+from datetime import timedelta
+from django.utils import timezone
+from trywise.models import (
+    Product,
+    Order,
+    OrderItem,
+    OrderItemStatus,
+    OrderStatus,
+    EmailOTP,
+    ExchangeApprovalStatus,
+    OTPPurpose,
+    UserRole,
+)
+from trywise.views import read_registration_token, expire_overdue_orders
 
 User = get_user_model()
 
@@ -789,6 +801,301 @@ class ProductSortAndFilterTests(TestCase):
         self.assertEqual(res_range.status_code, status.HTTP_200_OK)
         self.assertEqual(len(res_range.data), 1)
         self.assertEqual(res_range.data[0]['name'], 'Zara Linen Shirt')
+
+
+class SizeExchangeTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.orders_url = reverse('order-list-create')
+        self.owner = User.objects.create_user(
+            username='owner_swap',
+            email='owner_swap@example.com',
+            password='Password123!',
+            role=UserRole.STORE_OWNER,
+            is_active=True,
+        )
+        self.customer = User.objects.create_user(
+            username='cust_swap',
+            email='cust_swap@example.com',
+            password='Password123!',
+            role=UserRole.CUSTOMER,
+            is_active=True,
+        )
+        self.product = Product.objects.create(
+            created_by=self.owner,
+            name='Classic Oxford Shirt',
+            price=1200,
+            category='Men',
+            size_s=2,
+            size_m=5,
+            size_l=4,
+            size_xl=1,
+        )
+
+    def test_instant_full_size_exchange(self):
+        self.client.force_authenticate(user=self.customer)
+        create_res = self.client.post(
+            self.orders_url,
+            {'items': [{'product_id': self.product.id, 'size': 'M', 'quantity': 2}]},
+            format='json',
+        )
+        self.assertEqual(create_res.status_code, status.HTTP_201_CREATED)
+        order_id = create_res.data['order']['id']
+        item_id = create_res.data['order']['items'][0]['id']
+
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.size_m, 3)
+        self.assertEqual(self.product.size_l, 4)
+
+        self.client.force_authenticate(user=self.owner)
+        swap_res = self.client.post(
+            reverse('order-size-exchange', kwargs={'pk': order_id}),
+            {'item_id': item_id, 'new_size': 'L', 'exchange_qty': 2, 'mode': 'instant'},
+            format='json',
+        )
+        self.assertEqual(swap_res.status_code, status.HTTP_200_OK)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.size_m, 5)
+        self.assertEqual(self.product.size_l, 2)
+
+        updated_item = swap_res.data['items'][0]
+        self.assertEqual(updated_item['size'], 'L')
+        self.assertEqual(updated_item['quantity'], 2)
+        self.assertEqual(updated_item['exchanged_from_size'], 'M')
+        self.assertEqual(updated_item['all_size_stocks']['L'], 2)
+
+    def test_instant_partial_size_exchange_splits_and_merges(self):
+        self.client.force_authenticate(user=self.customer)
+        create_res = self.client.post(
+            self.orders_url,
+            {
+                'items': [
+                    {'product_id': self.product.id, 'size': 'M', 'quantity': 3},
+                    {'product_id': self.product.id, 'size': 'L', 'quantity': 1},
+                ]
+            },
+            format='json',
+        )
+        self.assertEqual(create_res.status_code, status.HTTP_201_CREATED)
+        order_id = create_res.data['order']['id']
+        item_m = next(it for it in create_res.data['order']['items'] if it['size'] == 'M')
+
+        self.client.force_authenticate(user=self.owner)
+        swap_res = self.client.post(
+            reverse('order-size-exchange', kwargs={'pk': order_id}),
+            {'item_id': item_m['id'], 'new_size': 'L', 'exchange_qty': 1, 'mode': 'instant'},
+            format='json',
+        )
+        self.assertEqual(swap_res.status_code, status.HTTP_200_OK)
+        self.product.refresh_from_db()
+        # Start M=5 -> reserve 3 -> 2 -> swap 1 M->L -> M=3
+        # Start L=4 -> reserve 1 -> 3 -> swap 1 M->L -> L=2
+        self.assertEqual(self.product.size_m, 3)
+        self.assertEqual(self.product.size_l, 2)
+
+        items = swap_res.data['items']
+        self.assertEqual(len(items), 2)
+        res_m = next(it for it in items if it['size'] == 'M')
+        res_l = next(it for it in items if it['size'] == 'L')
+        self.assertEqual(res_m['quantity'], 2)
+        self.assertEqual(res_l['quantity'], 2)
+        self.assertEqual(res_l['exchanged_from_size'], 'M')
+
+    def test_propose_exchange_approve_and_complete(self):
+        self.client.force_authenticate(user=self.customer)
+        create_res = self.client.post(
+            self.orders_url,
+            {'items': [{'product_id': self.product.id, 'size': 'M', 'quantity': 2}]},
+            format='json',
+        )
+        order_id = create_res.data['order']['id']
+        item_id = create_res.data['order']['items'][0]['id']
+
+        self.client.force_authenticate(user=self.owner)
+        prop_res = self.client.post(
+            reverse('order-size-exchange', kwargs={'pk': order_id}),
+            {'item_id': item_id, 'new_size': 'L', 'exchange_qty': 1, 'mode': 'propose'},
+            format='json',
+        )
+        self.assertEqual(prop_res.status_code, status.HTTP_200_OK)
+        self.product.refresh_from_db()
+        # Size M stays held (3), Size L gets pre-held (4 -> 3)
+        self.assertEqual(self.product.size_m, 3)
+        self.assertEqual(self.product.size_l, 3)
+        self.assertEqual(prop_res.data['items'][0]['pending_exchange_status'], ExchangeApprovalStatus.PENDING)
+        self.assertEqual(prop_res.data['items'][0]['pending_exchange_size'], 'L')
+        self.assertEqual(prop_res.data['items'][0]['pending_exchange_qty'], 1)
+
+        # Completing while proposal is pending must be blocked
+        blocked_comp = self.client.patch(
+            reverse('order-detail', kwargs={'pk': order_id}),
+            {'status': OrderStatus.COMPLETED},
+            format='json',
+        )
+        self.assertEqual(blocked_comp.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Customer approves proposal -> Size M returned (+1 -> 4), Size L remains 3 (not double-deducted)
+        self.client.force_authenticate(user=self.customer)
+        approve_res = self.client.post(
+            reverse('order-respond-exchange', kwargs={'pk': order_id}),
+            {'item_id': item_id, 'decision': 'approve'},
+            format='json',
+        )
+        self.assertEqual(approve_res.status_code, status.HTTP_200_OK)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.size_m, 4)
+        self.assertEqual(self.product.size_l, 3)
+        self.assertEqual(len(approve_res.data['items']), 2)
+
+        # Owner can now complete checkout cleanly
+        self.client.force_authenticate(user=self.owner)
+        comp_res = self.client.patch(
+            reverse('order-detail', kwargs={'pk': order_id}),
+            {'status': OrderStatus.COMPLETED},
+            format='json',
+        )
+        self.assertEqual(comp_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(float(comp_res.data['final_price']), 2400.00)
+
+    def test_propose_cancel_and_owner_withdraw_and_expiry_release_holds(self):
+        # 1. Customer places order, owner proposes, owner cancels proposal -> pre-held stock restored
+        self.client.force_authenticate(user=self.customer)
+        res1 = self.client.post(
+            self.orders_url,
+            {'items': [{'product_id': self.product.id, 'size': 'M', 'quantity': 2}]},
+            format='json',
+        )
+        ord1_id = res1.data['order']['id']
+        it1_id = res1.data['order']['items'][0]['id']
+
+        self.client.force_authenticate(user=self.owner)
+        self.client.post(
+            reverse('order-size-exchange', kwargs={'pk': ord1_id}),
+            {'item_id': it1_id, 'new_size': 'L', 'exchange_qty': 1, 'mode': 'propose'},
+            format='json',
+        )
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.size_l, 3)
+
+        cancel_prop = self.client.post(
+            reverse('order-size-exchange', kwargs={'pk': ord1_id}),
+            {'item_id': it1_id, 'mode': 'cancel_proposal'},
+            format='json',
+        )
+        self.assertEqual(cancel_prop.status_code, status.HTTP_200_OK)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.size_l, 4)
+        self.assertEqual(cancel_prop.data['items'][0]['pending_exchange_status'], ExchangeApprovalStatus.NONE)
+
+        # 2. Owner proposes again, customer clicks Cancel Request -> order cancelled & BOTH M and L restored
+        self.client.post(
+            reverse('order-size-exchange', kwargs={'pk': ord1_id}),
+            {'item_id': it1_id, 'new_size': 'L', 'exchange_qty': 1, 'mode': 'propose'},
+            format='json',
+        )
+        self.client.force_authenticate(user=self.customer)
+        cust_cancel = self.client.post(
+            reverse('order-respond-exchange', kwargs={'pk': ord1_id}),
+            {'item_id': it1_id, 'decision': 'cancel_order'},
+            format='json',
+        )
+        self.assertEqual(cust_cancel.status_code, status.HTTP_200_OK)
+        self.assertEqual(cust_cancel.data['status'], OrderStatus.CANCELLED)
+        self.assertEqual(float(cust_cancel.data['final_price']), 0.00)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.size_m, 5)
+        self.assertEqual(self.product.size_l, 4)
+
+        # 3. Overdue expiry on an active Ready order with a pending proposal restores BOTH sizes
+        res2 = self.client.post(
+            self.orders_url,
+            {'items': [{'product_id': self.product.id, 'size': 'M', 'quantity': 2}]},
+            format='json',
+        )
+        ord2_id = res2.data['order']['id']
+        it2_id = res2.data['order']['items'][0]['id']
+
+        self.client.force_authenticate(user=self.owner)
+        self.client.patch(
+            reverse('order-detail', kwargs={'pk': ord2_id}),
+            {'status': OrderStatus.READY},
+            format='json',
+        )
+        self.client.post(
+            reverse('order-size-exchange', kwargs={'pk': ord2_id}),
+            {'item_id': it2_id, 'new_size': 'L', 'exchange_qty': 1, 'mode': 'propose'},
+            format='json',
+        )
+        Order.objects.filter(id=ord2_id).update(expires_at=timezone.now() - timedelta(minutes=5))
+        expire_overdue_orders()
+
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.size_m, 5)
+        self.assertEqual(self.product.size_l, 4)
+        self.assertEqual(Order.objects.get(id=ord2_id).status, OrderStatus.CANCELLED)
+
+    def test_completed_and_cancelled_orders_cannot_be_reopened(self):
+        self.client.force_authenticate(user=self.customer)
+        res = self.client.post(
+            self.orders_url,
+            {'items': [{'product_id': self.product.id, 'size': 'M', 'quantity': 1}]},
+            format='json',
+        )
+        ord_id = res.data['order']['id']
+        item_id = res.data['order']['items'][0]['id']
+
+        # Cancel order (sets final_price = 0.00 & restocks M)
+        self.client.force_authenticate(user=self.owner)
+        cancel_res = self.client.patch(
+            reverse('order-detail', kwargs={'pk': ord_id}),
+            {'status': OrderStatus.CANCELLED},
+            format='json',
+        )
+        self.assertEqual(cancel_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(float(cancel_res.data['final_price']), 0.00)
+
+        # Attempt to reopen Cancelled order back to Accepted -> blocked (HTTP 400)
+        reopen_res = self.client.patch(
+            reverse('order-detail', kwargs={'pk': ord_id}),
+            {'status': OrderStatus.ACCEPTED},
+            format='json',
+        )
+        self.assertEqual(reopen_res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.size_m, 5)
+
+        # Size exchange on Cancelled order -> also blocked (HTTP 400)
+        swap_res = self.client.post(
+            reverse('order-size-exchange', kwargs={'pk': ord_id}),
+            {'item_id': item_id, 'new_size': 'L', 'exchange_qty': 1, 'mode': 'instant'},
+            format='json',
+        )
+        self.assertEqual(swap_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Complete a fresh order -> attempting to reopen Completed order back to Ready is also blocked
+        self.client.force_authenticate(user=self.customer)
+        res2 = self.client.post(
+            self.orders_url,
+            {'items': [{'product_id': self.product.id, 'size': 'M', 'quantity': 1}]},
+            format='json',
+        )
+        ord2_id = res2.data['order']['id']
+        self.client.force_authenticate(user=self.owner)
+        comp_res = self.client.patch(
+            reverse('order-detail', kwargs={'pk': ord2_id}),
+            {'status': OrderStatus.COMPLETED},
+            format='json',
+        )
+        self.assertEqual(comp_res.status_code, status.HTTP_200_OK)
+
+        reopen_comp = self.client.patch(
+            reverse('order-detail', kwargs={'pk': ord2_id}),
+            {'status': OrderStatus.READY},
+            format='json',
+        )
+        self.assertEqual(reopen_comp.status_code, status.HTTP_400_BAD_REQUEST)
+
+
 
 
 
