@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useToast } from "../context/ToastContext.jsx";
-import { createOrder, fetchOrders, addToCloudCart, removeFromCloudCart, clearCloudCart } from "../services/api.js";
+import { createOrder, fetchOrders, addToCloudCart, removeFromCloudCart, clearCloudCart, respondToSizeExchange } from "../services/api.js";
 import ImageModal from "../components/ImageModal.jsx";
 
 /**
@@ -40,6 +40,7 @@ export default function Cart({ cart, setCart, addToCart, updateCartQty, setPage,
   const [successOrder, setSuccessOrder] = useState(null);
   const [previewImage, setPreviewImage] = useState(null);
   const [customerOrders, setCustomerOrders] = useState([]);
+  const [respondingItemId, setRespondingItemId] = useState(null);
   const [activeTab, setActiveTab] = useState(
     preferredTab?.tab ? preferredTab.tab : cart.length > 0 ? "bag" : "orders"
   );
@@ -155,6 +156,37 @@ export default function Cart({ cart, setCart, addToCart, updateCartQty, setPage,
     }
 
     showToast(`Added ${payload.name} (Size ${it.size}) back to your Bag It!`, "success");
+  };
+
+  // Customer responds to a store owner's size exchange proposal ('approve' | 'cancel_order')
+  const handleExchangeResponse = async (orderId, item, decision) => {
+    if (decision === "cancel_order") {
+      if (
+        !window.confirm(
+          `Declining Size ${item.pending_exchange_size} will cancel Request #${orderId} and return all reserved items back to the store. Continue?`
+        )
+      ) {
+        return;
+      }
+    }
+    try {
+      setRespondingItemId(item.id);
+      const updated = await respondToSizeExchange(
+        orderId,
+        { item_id: item.id, decision },
+        tokens?.access
+      );
+      setCustomerOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
+      if (decision === "approve") {
+        showToast(`Confirmed Size ${item.pending_exchange_size} on Request #${orderId}!`, "success");
+      } else {
+        showToast(`Request #${orderId} cancelled and reserved stock released.`, "info");
+      }
+    } catch (err) {
+      showToast(err.message || "Could not submit your response.", "error");
+    } finally {
+      setRespondingItemId(null);
+    }
   };
 
   // Submit Bag It request to Django backend
@@ -642,9 +674,17 @@ export default function Cart({ cart, setCart, addToCart, updateCartQty, setPage,
                                 const isFullReturn = boughtQty === 0;
                                 const inCatalog = Boolean(it.product);
                                 const stockAvailable = Number(it.available_stock ?? 0);
+                                const hasPendingProposal =
+                                  !(isCompleted || isCancelled) &&
+                                  it.pending_exchange_status === "pending" &&
+                                  Boolean(it.pending_exchange_size);
 
                                 return (
-                                  <div key={it.id} className="amazon-item-row">
+                                  <div
+                                    key={it.id}
+                                    className={`amazon-item-row ${hasPendingProposal ? "has-proposal" : ""}`}
+                                  >
+                                    <div className="amazon-item-main-line">
                                     {/* THUMBNAIL + PRODUCT DETAILS */}
                                     <div className="amazon-item-left">
                                       {it.product_image ? (
@@ -728,6 +768,11 @@ export default function Cart({ cart, setCart, addToCart, updateCartQty, setPage,
                                               🛍 Reserved for In-Store Trial
                                             </span>
                                           )}
+                                          {it.exchanged_from_size && (
+                                            <span className="exchange-origin-tag">
+                                              🔄 Swapped from Size {it.exchanged_from_size}
+                                            </span>
+                                          )}
                                         </div>
                                       </div>
                                     </div>
@@ -780,6 +825,40 @@ export default function Cart({ cart, setCart, addToCart, updateCartQty, setPage,
                                         </span>
                                       )}
                                     </div>
+                                    </div>
+
+                                    {hasPendingProposal && (
+                                      <div className="customer-exchange-proposal-box">
+                                        <div className="customer-exchange-proposal-text">
+                                          <strong>🔄 Size Exchange Proposal:</strong> Store owner suggests{" "}
+                                          <strong>Size {it.pending_exchange_size}</strong>{" "}
+                                          {it.pending_exchange_qty < it.quantity
+                                            ? `(${it.pending_exchange_qty} of ${it.quantity} units from Size ${it.size})`
+                                            : `(replacing Size ${it.size})`}.{" "}
+                                          Size {it.pending_exchange_size} is temporarily held for you.
+                                        </div>
+                                        <div className="customer-exchange-actions">
+                                          <button
+                                            type="button"
+                                            className="customer-exchange-btn approve"
+                                            disabled={respondingItemId === it.id}
+                                            onClick={() => handleExchangeResponse(ord.id, it, "approve")}
+                                          >
+                                            {respondingItemId === it.id
+                                              ? "Confirming..."
+                                              : `✓ Approve Size ${it.pending_exchange_size}`}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="customer-exchange-btn cancel"
+                                            disabled={respondingItemId === it.id}
+                                            onClick={() => handleExchangeResponse(ord.id, it, "cancel_order")}
+                                          >
+                                            ✕ Cancel Request
+                                          </button>
+                                        </div>
+                                      </div>
+                                    )}
                                   </div>
                                 );
                               })}

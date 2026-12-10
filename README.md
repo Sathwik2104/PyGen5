@@ -67,8 +67,9 @@ Imagine walking into a boutique on a crowded weekend. Instead of digging through
 ### 4. Boutique Operations, Partial-Quantity Checkout & Revenue Analytics
 - **Configurable Reservation Window:** Store owners can dynamically adjust global and per-order trial hold durations (hours/minutes) based on boutique footfall, with automatic expiration & restocking when timers lapse.
 - **Per-Item & Partial-Quantity Checkout:** Mark single items as **Purchased** or **Restocked**, or use the **`Bought [- N +] / Qty`** stepper for multi-quantity items (e.g., ordered 5, bought 3). Unpurchased units are atomically restocked back to live size inventory (`restocked_quantity`), and the final customer bill is recalculated automatically.
+- **Hybrid & Partial Size Exchanges:** Store owners can swap requested sizes on active orders (`S`/`M`/`L`/`XL`) either **instantly in-store** (`✓ Swap Now`) or **remotely with customer confirmation** (`✉️ Ask Approval`, which temporarily holds the replacement size and prompts **`✓ Approve Size X`** / **`✕ Cancel Request`** inside the customer's **My Trial Requests** tab), supporting both full and partial unit splits (`exchanged_from_size`) without duplicate rows or stock leaks.
 - **Live Revenue & Inventory Dashboard:** Tracks Realized Revenue, Active Queue Value, Completed Visits, and exact unit-level Sold vs. Restocked counts across custom date filters.
-- **Automated Email Notifications:** Sends welcome emails, reservation confirmations, ready-for-trial alerts, deadline update notices, and expiration alerts.
+- **Automated Email Notifications:** Sends welcome emails, reservation confirmations, ready-for-trial alerts, size-exchange proposal/response alerts, deadline update notices, and expiration alerts.
 
 ### 5. Account-Scoped Browsing History & Dynamic Carousel
 - **Isolated Account History:** Recently viewed carousel items are partitioned per customer account (`trywise_recent_views_user_<id>`), preventing history leakage when switching accounts on a shared device.

@@ -15,6 +15,8 @@ from .views import (
     ProductDetailView,
     OrderListCreateView,
     OrderDetailView,
+    OrderSizeExchangeView,
+    CustomerExchangeResponseView,
     StoreRevenueView,
     StoreConfigurationView,
     ChatAssistantView,
@@ -42,6 +44,8 @@ urlpatterns = [
     # Bag It / Order Endpoints
     path('orders/', OrderListCreateView.as_view(), name='order-list-create'),
     path('orders/<int:pk>/', OrderDetailView.as_view(), name='order-detail'),
+    path('orders/<int:pk>/exchange-size/', OrderSizeExchangeView.as_view(), name='order-size-exchange'),
+    path('orders/<int:pk>/respond-exchange/', CustomerExchangeResponseView.as_view(), name='order-respond-exchange'),
 
     # Customer Persistent Cloud Cart (Approach A: Cross-Device Sync)
     path('cart/', CartView.as_view(), name='customer-cart'),

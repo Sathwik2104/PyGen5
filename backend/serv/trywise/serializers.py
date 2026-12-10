@@ -162,6 +162,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
     purchased_quantity = serializers.SerializerMethodField()
     restocked_quantity = serializers.SerializerMethodField()
     available_stock = serializers.SerializerMethodField()
+    all_size_stocks = serializers.SerializerMethodField()
     current_price = serializers.SerializerMethodField()
 
     class Meta:
@@ -177,6 +178,11 @@ class OrderItemSerializer(serializers.ModelSerializer):
             'purchased_quantity',
             'restocked_quantity',
             'available_stock',
+            'all_size_stocks',
+            'exchanged_from_size',
+            'pending_exchange_size',
+            'pending_exchange_qty',
+            'pending_exchange_status',
             'current_price',
             'price',
             'status',
@@ -188,6 +194,16 @@ class OrderItemSerializer(serializers.ModelSerializer):
             return 0
         size_col = f"size_{(obj.size or '').lower()}"
         return getattr(obj.product, size_col, 0)
+
+    def get_all_size_stocks(self, obj):
+        if not obj.product:
+            return {'S': 0, 'M': 0, 'L': 0, 'XL': 0}
+        return {
+            'S': int(obj.product.size_s or 0),
+            'M': int(obj.product.size_m or 0),
+            'L': int(obj.product.size_l or 0),
+            'XL': int(obj.product.size_xl or 0),
+        }
 
     def get_current_price(self, obj):
         if obj.product:
@@ -412,6 +428,25 @@ class AddCartItemInputSerializer(serializers.Serializer):
             raise serializers.ValidationError("product_id or productId is required.")
         attrs['resolved_product_id'] = pid
         return attrs
+
+
+class SizeExchangeInputSerializer(serializers.Serializer):
+    item_id = serializers.IntegerField()
+    new_size = serializers.ChoiceField(choices=['S', 'M', 'L', 'XL'], required=False)
+    exchange_qty = serializers.IntegerField(min_value=1, required=False)
+    mode = serializers.ChoiceField(choices=['instant', 'propose', 'cancel_proposal'])
+
+    def validate(self, attrs):
+        mode = attrs.get('mode')
+        if mode in ('instant', 'propose') and not attrs.get('new_size'):
+            raise serializers.ValidationError({"new_size": "new_size is required for instant swap or proposal."})
+        return attrs
+
+
+class CustomerExchangeResponseSerializer(serializers.Serializer):
+    item_id = serializers.IntegerField()
+    decision = serializers.ChoiceField(choices=['approve', 'cancel_order'])
+
 
 
 
